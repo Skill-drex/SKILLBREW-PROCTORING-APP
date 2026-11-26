@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkillBrew Proctor privacy policy</title>
+<!--
+  DRAFT - NEEDS LEGAL REVIEW BEFORE PUBLISHING.
+  Placeholders are SB_* names in double curly braces: `npm run store` fills them from environment variables of the same name into
+  dist/store/privacy-policy.html, and `npm run store -- --strict` refuses while any is unset. Host the filled copy at
+  SB_PRIVACY_POLICY_URL. Remove the review banner (#draft) once legal has approved the text.
+-->
+<style>
+  :root { --fg: #1b1b1b; --muted: #555; --line: #dde3ec; --bg: #fff; --accent: #0555c8; --warn-bg: #fff4e5; --warn-fg: #7a4100; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #eee; --muted: #aaa; --line: #3a3f47; --bg: #17191c; --accent: #7fb0ff; --warn-bg: #3a2a12; --warn-fg: #ffd59a; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.8rem; line-height: 1.2; margin: 0 0 4px; }
+  h2 { font-size: 1.2rem; margin: 2rem 0 0.5rem; }
+  .muted { color: var(--muted); }
+  a { color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; margin: 0.5rem 0; font-size: 0.95rem; }
+  th, td { text-align: left; vertical-align: top; padding: 8px; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; }
+  .table-wrap { overflow-x: auto; }
+  #draft { background: var(--warn-bg); color: var(--warn-fg); border-radius: 8px; padding: 12px 16px; margin-bottom: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <p id="draft"><strong>Draft - pending legal review.</strong> This policy may still change before it is final.</p>
+
+  <h1>SkillBrew Proctor privacy policy</h1>
+  <p class="muted">Applies to the SkillBrew Proctor Chrome extension and the SkillBrew Proctor desktop app.
+    Effective 2026-11-26.</p>
+
+  <h2>In short</h2>
+  <ul>
+    <li>SkillBrew Proctor is used only for SkillBrew proctored assessments. It collects data only while a proctored test
+      that you started is running.</li>
+    <li>It records how the test was taken (for example tab switches, other screens, remote-control apps), not what you
+      type, read or see. No camera image, video or audio is sent by the extension or the desktop app.</li>
+    <li>The data goes to SkillBrew and to the organisation that invited you to the assessment. It is not sold and not
+      used for advertising.</li>
+    <li>After your test, the desktop app and the extension remove themselves from your computer.</li>
+  </ul>
+
+  <h2>Who we are</h2>
+  <p>SkillBrew Proctor is provided by SkillBru.AI ("SkillBrew", "we"). For the data described here, SkillBrew
+    processes it on behalf of the organisation that invited you to the assessment (usually a prospective employer), and
+    that organisation decides how your results are used. Contact: <a href="mailto:support@skillbrew.ai">support@skillbrew.ai</a>.</p>
+
+  <h2>When anything is collected</h2>
+  <p>Only during a SkillBrew proctored assessment: from the moment a SkillBrew assessment page (or you, from the
+    extension's toolbar button) starts a proctored session until the session ends. Outside a session the extension
+    collects and sends nothing, and the desktop app only checks whether it should remove itself.</p>
+
+  <h2>What the Chrome extension collects</h2>
+  <div class="table-wrap"><table>
+    <tr><th>Data</th><th>Details</th><th>Why</th></tr>
+    <tr><td>Session identifier</td><td>The identifier of your assessment session, which links the events to your
+      enrolment.</td><td>To attach the events to the right test.</td></tr>
+    <tr><td>Browsing during the test</td><td>Address (without query string or fragment) and title of tabs and pages
+      opened during the test, tab switches, navigation away from the test site, names and hosts of files downloaded
+      during the test.</td><td>To detect use of disallowed websites and keep the browser on the test.</td></tr>
+    <tr><td>Activity during the test</td><td>Leaving or returning to the browser window, fullscreen and window-size
+      changes, idle or locked screen, blocked keyboard shortcuts, print attempts, copy / cut / paste as the number of
+      characters only (never the text), whether developer tools or a side panel were opened.</td>
+      <td>To detect behaviour the assessment rules do not allow.</td></tr>
+    <tr><td>Environment</td><td>Number and arrangement of screens and mirroring, other installed Chrome extensions (name,
+      id, permissions), Chrome version, operating system, whether the desktop app is running and its version.</td>
+      <td>To check the test environment before and during the test.</td></tr>
+    <tr><td>Calibration results</td><td>Computed on your computer from the camera and microphone during calibration:
+      number of faces, head position, lighting, microphone level, an eye-tracking fit (numbers) and typing-rhythm
+      timings from a short typing exercise (numbers only, never the typed text). The camera image, video and audio
+      never leave your computer through the extension.</td><td>To confirm the camera, microphone and eye tracking work
+      before the test.</td></tr>
+  </table></div>
+  <p>The extension does not read page contents, form fields or passwords, does not record which keys you press, and does
+    not take screenshots.</p>
+
+  <h2>What the desktop app collects</h2>
+  <p>The SkillBrew Proctor desktop app runs with your normal user rights (no administrator rights) and, during the test,
+    reports:</p>
+  <ul>
+    <li>names and file paths (your home folder shown as <code>~</code>) and code-signing identities of programs that are
+      running or started during the test, including remote-access, screen-recording and AI-assistant programs;</li>
+    <li>inbound connections of remote-access programs (including the remote IP address, at most 5 per finding) and
+      whether a remote session is active;</li>
+    <li>attached screens, keyboards, mice, cameras and microphones (device names), which microphone is the default,
+      whether the computer is a virtual machine;</li>
+    <li>which app is in front, the position and screen-capture setting of on-screen windows (never their titles or
+      contents), and counts of keyboard and mouse events (never which keys);</li>
+    <li>operating system name, version and processor type. No computer name and no user name.</li>
+  </ul>
+  <p>During the test it may also close other browser windows and tabs that are not part of the test, quit other
+    browsers, and bring the test browser back to the front. It never opens, reads or changes your documents.</p>
+
+  <h2>Where the data goes</h2>
+  <p>Everything is sent over an encrypted (HTTPS) connection to SkillBrew's servers (<code>api.skillbrew.ai</code>). The
+    extension also talks to the desktop app on your own computer (<code>127.0.0.1</code>) to check that it is running and,
+    after the test, to ask it to remove itself; that traffic does not leave your computer.</p>
+  <p>The proctoring results are shown to the organisation that invited you and to the people it allows to review the
+    assessment. SkillBrew uses service providers (for example cloud hosting) under contract to store and process the data
+    for SkillBrew only. We do not sell the data, do not use it for advertising, and do not use it for any purpose other
+    than proctoring the assessment.</p>
+  <p>The SkillBrew assessment website itself (for example video or screen recording during the test, if the assessment
+    uses it) is covered by SkillBrew's main privacy notice, not by this policy.</p>
+  <p>The data is stored and processed in India (Amazon RDS, AWS Mumbai region). Where it is transferred to another country, we do so only
+    as the law of your country allows and with safeguards our service providers are contractually bound to.</p>
+
+  <h2>Why we may process it</h2>
+  <p>We process this data with your consent, which you give when you start a proctored assessment after reading this
+    notice, and so that the inviting organisation can run a fair assessment it has asked you to take. Where the law of
+    your country requires a different legal basis (for example legitimate interests in preventing cheating), that basis
+    applies. You can withdraw consent at any time by ending the assessment and removing the extension and desktop app;
+    withdrawing does not affect processing already done, and the assessment may then not be completed.</p>
+
+  <h2>Automated decisions</h2>
+  <p>SkillBrew analyses the events described above automatically and gives each sitting an integrity result (for example
+    "no concerns", "needs review" or "invalid"). This result can affect whether your assessment is accepted. Only strong
+    evidence (such as an active remote-control session confirmed by the desktop app) can lead to an "invalid" result
+    automatically. You have the right to ask for a person to review any automated result, to give your side and to
+    contest it: write to <a href="mailto:support@skillbrew.ai">support@skillbrew.ai</a> with your assessment details.</p>
+
+  <h2>How long it is kept</h2>
+  <p>Proctoring data is kept for 1 month after the assessment, then deleted, unless the inviting organisation or the law
+    requires it to be kept longer (for example during a dispute about the assessment). Settings and queued events stored
+    by the extension in your browser are deleted when the extension removes itself.</p>
+
+  <h2 id="automatic-removal">Automatic removal after the test</h2>
+  <p>When SkillBrew confirms that your test has ended, the extension asks the desktop app to uninstall itself (it
+    deletes its own folder, its login-start entry and its local record) and then removes itself from Chrome. Chrome then
+    opens a SkillBrew page confirming that the test is complete. If the computer is offline, the desktop app checks
+    again the next time you log in and removes itself once the test is over, or after 12 hours without activity when
+    SkillBrew cannot be reached. You can remove either one yourself at any time: in Chrome at
+    <code>chrome://extensions</code>, and the desktop app with its <code>--uninstall</code> option or by deleting its
+    folder. Removing them during a test ends proctoring and may be reported to the inviting organisation.</p>
+
+  <h2>Your choices and rights</h2>
+  <p>Installing SkillBrew Proctor is required to take a SkillBrew proctored assessment; if you do not want to use it,
+    contact the organisation that invited you about alternatives. Depending on where you live, you may have the right to
+    access, correct or delete your data, to object to or restrict its processing, and to complain to a data-protection
+    authority. Send requests to <a href="mailto:support@skillbrew.ai">support@skillbrew.ai</a>; where SkillBrew processes
+    the data on behalf of the inviting organisation, we will pass your request to it and help it respond.</p>
+  <p>If you are in India, you also have the rights given by the Digital Personal Data Protection Act, 2023, including to
+    nominate another person to exercise your rights. For grievances, contact our grievance officer:
+    Grievance Officer, dmarc@skillbrew.com. If you are not satisfied with our response, you may complain to the Data Protection Board
+    of India.</p>
+
+  <h2>Security</h2>
+  <p>Data is encrypted in transit, each session's events carry a session-specific key, and access to results is limited
+    to authorised reviewers.</p>
+
+  <h2>Children</h2>
+  <p>SkillBrew Proctor is meant for adult job and course applicants. It is not directed at anyone under 18. If an
+    assessment is taken by someone under 18, the inviting organisation must obtain verifiable consent from a parent or
+    lawful guardian before the assessment starts.</p>
+
+  <h2>Changes</h2>
+  <p>We will post any change to this policy on this page with a new effective date. Material changes apply only to
+    assessments started after the change.</p>
+
+  <h2>Contact</h2>
+  <p>SkillBru.AI<br>
+    Email: <a href="mailto:support@skillbrew.ai">support@skillbrew.ai</a></p>
+</main>
+</body>
+</html>
