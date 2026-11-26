@@ -1,0 +1,5 @@
+    1 /sbin/launchd
+  412 /Applications/Parsec.app/Contents/MacOS/parsecd
+  413 /Applications/Parsec.app/Contents/MacOS/parsecd
+99367 /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd
+  520 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome

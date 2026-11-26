@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+proctor-agent/packaging/dist/
+proctor-agent/packaging/generated/
+proctor-agent/packaging/build/
+proctor-agent/release/
+.DS_Store
+.coverage
+.ruff_cache/

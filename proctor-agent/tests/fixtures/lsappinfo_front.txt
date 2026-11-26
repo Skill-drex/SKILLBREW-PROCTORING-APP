@@ -1,0 +1,3 @@
+"LSDisplayName"="Code"
+"CFBundleIdentifier"="com.microsoft.VSCode"
+"pid"=2569

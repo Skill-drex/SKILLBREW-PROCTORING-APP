@@ -1,0 +1,4 @@
+13925 claude
+ 1823 /Applications/Discord.app/Contents/MacOS/Discord
+ 1835 /Applications/Discord.app/Contents/Frameworks/Discord Helper.app/Contents/MacOS/Discord Helper
+  335 /Users/u/.local/share/claude/versions/2.1.326

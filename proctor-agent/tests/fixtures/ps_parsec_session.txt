@@ -1,0 +1,1 @@
+  412 /Applications/Parsec.app/Contents/MacOS/parsecd

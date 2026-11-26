@@ -1,0 +1,14 @@
+Executable=/System/Applications/Calendar.app/Contents/MacOS/Calendar
+Identifier=com.apple.iCal
+Format=app bundle with Mach-O universal (x86_64 arm64e)
+CodeDirectory v=20400 size=7111 flags=0x0(none) hashes=212+7 location=embedded
+Platform identifier=26
+Signature size=4567
+Authority=macOS Software Signing
+Authority=Apple Code Signing Certification Authority
+Authority=Apple Root CA
+Signed Time=1 Aug 2026 at 3:57:40 PM
+Info.plist entries=47
+TeamIdentifier=not set
+Sealed Resources version=2 rules=2 files=0
+Internal requirements count=1 size=64

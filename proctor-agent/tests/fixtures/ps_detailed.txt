@@ -1,0 +1,6 @@
+    1     0 Mon Nov 16 16:54:39 2026     /sbin/launchd
+  344     1 Mon Nov 16 16:56:40 2026     /usr/libexec/logd
+  380     1 Mon Nov 16 16:56:40 2026     /usr/sbin/syslogd
+ 1236     1 Mon Nov 16 16:57:31 2026     /Applications/Brave Browser.app/Contents/MacOS/Brave Browser
+49266     1 Fri Nov 20 06:35:09 2026     /usr/libexec/logd_helper
+  900   1 Fri Nov  6 09:05:01 2026     /Applications/Cluely.app/Contents/MacOS/Cluely

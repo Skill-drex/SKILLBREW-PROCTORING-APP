@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assessment complete - SkillBrew Proctor</title>
+<style>
+  :root { --fg: #1b1b1b; --muted: #555; --bg: #fff; --accent: #0555c8; --ok: #1a7f37; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #eee; --muted: #aaa; --bg: #17191c; --accent: #7fb0ff; --ok: #3fb950; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 48px 16px; }
+  h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 12px; }
+  .ok { color: var(--ok); font-weight: 600; }
+  .muted { color: var(--muted); font-size: 0.95rem; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Your assessment is complete</h1>
+  <p class="ok">Thank you. Your proctored session has ended and your answers have been submitted.</p>
+  <p>The SkillBrew Proctor Chrome extension has removed itself from your browser, and the SkillBrew Proctor desktop
+    app is removing itself from your computer. You don't need to do anything else.</p>
+  <p class="muted" id="agent-note"></p>
+  <p class="muted">If the desktop app is still installed later (for example because the computer was offline), it
+    removes itself the next time you log in. You can also remove it yourself: see
+    <a href="privacy-policy.html#automatic-removal">how removal works</a>.</p>
+  <p class="muted">Questions or concerns about your assessment: <a href="mailto:support@skillbrew.ai">support@skillbrew.ai</a>.
+    <a href="privacy-policy.html">Privacy policy</a>.</p>
+</main>
+<script>
+  // The extension appends ?agent=<status> when it opens this page. Show a hint only when removal did not go through.
+  const s = new URLSearchParams(location.search).get("agent");
+  const notes = {
+    refused: "The desktop app is waiting for SkillBrew to confirm the end of your test and will remove itself shortly.",
+    unreachable: "We could not reach the desktop app just now; it will remove itself the next time you log in.",
+  };
+  if (s && notes[s]) document.getElementById("agent-note").textContent = notes[s];
+</script>
+</body>
+</html>

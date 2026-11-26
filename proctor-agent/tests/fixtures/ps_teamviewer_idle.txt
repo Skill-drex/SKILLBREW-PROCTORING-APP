@@ -1,0 +1,2 @@
+  900 /Applications/TeamViewer.app/Contents/MacOS/TeamViewer
+  901 /Applications/TeamViewer.app/Contents/Helpers/TeamViewer_Desktop

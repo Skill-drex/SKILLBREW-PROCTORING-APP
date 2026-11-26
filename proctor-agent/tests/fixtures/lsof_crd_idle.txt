@@ -1,0 +1,3 @@
+COMMAND     PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+remoting_  700 u     12u  IPv4 0x1      0t0  TCP 192.168.1.5:50400->74.125.1.1:443 (ESTABLISHED)
+remoting_  700 u     13u  IPv4 0x2      0t0  TCP 127.0.0.1:50401 (LISTEN)

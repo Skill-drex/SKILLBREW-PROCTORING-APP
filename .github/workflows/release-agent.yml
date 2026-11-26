@@ -1,0 +1,171 @@
+name: release-agent
+
+# Builds the desktop proctor (proctor-agent/) for macOS, Windows and Linux with PyInstaller and publishes the assets
+# the extension downloads from https://github.com/<owner>/<new-public-releases-repo>/releases/latest/download/<name>:
+#   SkillBrewProctor-macos-arm64.zip (Apple silicon), SkillBrewProctor-macos-x64.zip (Intel Macs),
+#   SkillBrewProctor-windows-x64.exe, SkillBrewProctor-linux-x86_64, SHA256SUMS.txt
+# The extension picks the macOS zip by chrome.runtime.getPlatformInfo().arch ("arm" -> arm64, "x86-64" -> x64).
+# Unsigned builds (no Apple Developer ID / notarisation, no Authenticode).
+#
+# Trigger: push a tag agent-v<version> (must equal proctor-agent/version.py), or run it by hand with that tag.
+# Optional repository variable AGENT_EXTENSION_IDS bakes the Chrome extension id(s) into the agent's Origin allowlist.
+#
+# Where the release goes: RELEASE_REPO ("owner/name"), from the workflow input, else the repository variable
+# RELEASE_REPO, else this repository. Candidates download anonymously, so for production it must be a PUBLIC repo
+# used only for agent releases (this lab repo is private). Publishing to another repo needs the secret
+# RELEASE_REPO_TOKEN: a fine-grained token with "Contents: read and write" on that repo (GITHUB_TOKEN can only write
+# here). The extension's AGENT_RELEASE_BASE must then be https://github.com/<RELEASE_REPO>/releases/latest/download.
+
+on:
+  push:
+    tags:
+      - "agent-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. agent-v0.3.0 (created at the selected commit if it does not exist)"
+        required: true
+        type: string
+      release_repo:
+        description: "owner/name of the repository to publish the release to (default: vars.RELEASE_REPO, else this repo)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-agent-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  RELEASE_REPO: ${{ github.event.inputs.release_repo || vars.RELEASE_REPO || github.repository }}
+
+jobs:
+  build:
+    name: build (${{ matrix.os }}${{ matrix.target_arch && format(' {0}', matrix.target_arch) || '' }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-latest # Apple silicon runner
+            asset: SkillBrewProctor-macos-arm64.zip
+            target_arch: arm64
+            tests_gate: true # the suite is developed and run on macOS
+          - os: macos-15-intel # Intel runner (macos-13 was retired; use whichever Intel image GitHub still offers)
+            asset: SkillBrewProctor-macos-x64.zip
+            target_arch: x86_64
+            tests_gate: true
+          - os: windows-latest
+            asset: SkillBrewProctor-windows-x64.exe
+            tests_gate: false # never run on Windows before: reported, not blocking
+          - os: ubuntu-latest
+            asset: SkillBrewProctor-linux-x86_64
+            tests_gate: false # never run on Linux before: reported, not blocking
+    defaults:
+      run:
+        shell: bash
+        working-directory: proctor-agent
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: py
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Tag matches version.py
+        run: |
+          v="$(python packaging/build.py --print-version)"
+          case "$TAG" in
+            agent-v*) ;;
+            *) echo "tag must look like agent-v<version>, got $TAG"; exit 1 ;;
+          esac
+          if [ "$TAG" != "agent-v$v" ]; then echo "tag $TAG does not match version.py ($v)"; exit 1; fi
+
+      - name: Tests
+        continue-on-error: ${{ !matrix.tests_gate }}
+        run: uv run --python "${{ steps.py.outputs.python-path }}" --with pytest python -m pytest -q
+
+      - name: Build
+        env:
+          AGENT_EXTENSION_IDS: ${{ vars.AGENT_EXTENSION_IDS }}
+          TARGET_ARCH: ${{ matrix.target_arch }}
+        # macOS: the arch is explicit per runner so each job emits exactly its own name (build.py would write both
+        # names for a universal2 interpreter, which would collide when the artifacts are merged).
+        run: uv run --python "${{ steps.py.outputs.python-path }}" --with pyinstaller python packaging/build.py --out release ${TARGET_ARCH:+--target-arch "$TARGET_ARCH"}
+
+      - name: Smoke (--version, --status; never installs)
+        run: |
+          case "${{ matrix.os }}" in
+            macos-*)
+              mkdir -p smoke && ditto -x -k "release/${{ matrix.asset }}" smoke
+              codesign --verify --deep --strict smoke/SkillBrewProctor.app
+              archs="$(lipo -archs smoke/SkillBrewProctor.app/Contents/MacOS/SkillBrewProctor)"; echo "archs: $archs"
+              case " $archs " in *" ${{ matrix.target_arch }} "*) ;; *) echo "expected ${{ matrix.target_arch }}"; exit 1 ;; esac
+              smoke/SkillBrewProctor.app/Contents/MacOS/SkillBrewProctor --version
+              smoke/SkillBrewProctor.app/Contents/MacOS/SkillBrewProctor --status ;;
+            windows-*)
+              # A windowed build prints only when its output is redirected.
+              "./release/${{ matrix.asset }}" --version | cat
+              "./release/${{ matrix.asset }}" --status | cat ;;
+            *)
+              "./release/${{ matrix.asset }}" --version
+              "./release/${{ matrix.asset }}" --status ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-${{ matrix.os }}-${{ matrix.target_arch || 'x64' }}
+          path: proctor-agent/release/${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agent-*
+          path: assets
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          python3 proctor-agent/packaging/build.py --sums assets
+          ls -l assets
+          for f in SkillBrewProctor-macos-arm64.zip SkillBrewProctor-macos-x64.zip SkillBrewProctor-windows-x64.exe \
+                   SkillBrewProctor-linux-x86_64 SHA256SUMS.txt; do
+            test -f "assets/$f" || { echo "missing $f"; exit 1; }
+          done
+          test "$(wc -l < assets/SHA256SUMS.txt)" -eq 4 || { echo "SHA256SUMS.txt must cover all 4 assets"; exit 1; }
+
+      - name: Create or update the release
+        env:
+          # another repo needs a token that can write there; this repo's own GITHUB_TOKEN is enough for this repo
+          GH_TOKEN: ${{ (github.event.inputs.release_repo || vars.RELEASE_REPO) && secrets.RELEASE_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN" || { echo "RELEASE_REPO=$RELEASE_REPO needs the RELEASE_REPO_TOKEN secret"; exit 1; }
+          echo "publishing $TAG to $RELEASE_REPO"
+          if gh release view "$TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
+            echo "release $TAG exists: replacing its assets"
+          else
+            # The tag points at the built commit in this repo; in a separate releases repo the commit does not exist,
+            # so the tag is created on that repo's default branch and the notes name the source commit.
+            target=()
+            if [ "$RELEASE_REPO" = "$GITHUB_REPOSITORY" ]; then target=(--target "$GITHUB_SHA"); fi
+            gh release create "$TAG" --repo "$RELEASE_REPO" "${target[@]}" --title "SkillBrew Proctor ${TAG#agent-v}" --latest \
+              --notes "Desktop proctor ${TAG#agent-v} (built from ${GITHUB_REPOSITORY}@${GITHUB_SHA::12}). Unsigned builds: macOS and Windows warn once; follow the steps on the SkillBrew install page. Verify downloads with SHA256SUMS.txt."
+          fi
+          gh release upload "$TAG" --repo "$RELEASE_REPO" assets/SkillBrewProctor-macos-arm64.zip assets/SkillBrewProctor-macos-x64.zip \
+            assets/SkillBrewProctor-windows-x64.exe \
+            assets/SkillBrewProctor-linux-x86_64 assets/SHA256SUMS.txt --clobber

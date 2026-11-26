@@ -1,0 +1,15 @@
+Executable=/Applications/Brave Browser.app/Contents/MacOS/Brave Browser
+Identifier=com.brave.Browser
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20500 size=477 flags=0x12a00(kill,restrict,library-validation,runtime) hashes=4+7 location=embedded
+Signature size=9060
+Authority=Developer ID Application: Brave Software, Inc. (KL8N8XSYF4)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+Timestamp=28 Oct 2026 at 2:07:01 PM
+Notarization Ticket=stapled
+Info.plist entries=45
+TeamIdentifier=KL8N8XSYF4
+Runtime Version=26.5.0
+Sealed Resources version=2 rules=13 files=76
+Internal requirements count=1 size=180
