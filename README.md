@@ -13,11 +13,11 @@ The app runs only for the assessment and removes itself afterwards.
 
 | File | For |
 |---|---|
-| `SkillBrewProctor-macos-arm64.zip` | macOS, Apple silicon |
-| `SkillBrewProctor-macos-x64.zip` | macOS, Intel |
-| `SkillBrewProctor-windows-x64.exe` | Windows 10/11, x64 |
-| `SkillBrewProctor-linux-x86_64` | Linux, x86-64 |
-| `SHA256SUMS.txt` | checksums of the above |
+| [SkillBrewProctor-macos-arm64.zip](https://github.com/Skill-drex/SKILLBREW-PROCTORING-APP/releases/latest/download/SkillBrewProctor-macos-arm64.zip) | macOS, Apple silicon |
+| [SkillBrewProctor-macos-x64.zip](https://github.com/Skill-drex/SKILLBREW-PROCTORING-APP/releases/latest/download/SkillBrewProctor-macos-x64.zip) | macOS, Intel |
+| [SkillBrewProctor-windows-x64.exe](https://github.com/Skill-drex/SKILLBREW-PROCTORING-APP/releases/latest/download/SkillBrewProctor-windows-x64.exe) | Windows 10/11, x64 |
+| [SkillBrewProctor-linux-x86_64](https://github.com/Skill-drex/SKILLBREW-PROCTORING-APP/releases/latest/download/SkillBrewProctor-linux-x86_64) | Linux, x86-64 |
+| [SHA256SUMS.txt](https://github.com/Skill-drex/SKILLBREW-PROCTORING-APP/releases/latest/download/SHA256SUMS.txt) | checksums of the above |
 
 The builds are not code-signed yet, so macOS (Gatekeeper) and Windows (SmartScreen) warn once; the extension's install
 page shows the exact steps.
