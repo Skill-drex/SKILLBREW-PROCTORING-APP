@@ -50,7 +50,7 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - os: macos-14 # Apple silicon runner (macos-latest arm64 was not acquired twice: capacity)
+          - os: macos-15 # Apple silicon runner (macos-latest arm64 was not acquired twice: capacity; macos-14 retired)
             asset: SkillBrewProctor-macos-arm64.zip
             target_arch: arm64
             tests_gate: true # the suite is developed and run on macOS
