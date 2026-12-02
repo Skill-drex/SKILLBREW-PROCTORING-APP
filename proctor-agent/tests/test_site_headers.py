@@ -20,3 +20,24 @@ def test_nothing_without_or_with_a_bad_setting():
     assert ingest_client.site_headers("https://skillbrew.io/", {}) == {}
     assert ingest_client.site_headers("https://skillbrew.io/", {"SB_SITE_HEADERS": "not json"}) == {}
     assert ingest_client.site_headers("https://skillbrew.io/", {"SB_SITE_HEADERS": json.dumps({"a": 1})}) == {}
+
+
+def test_every_request_names_the_agent_not_python(monkeypatch):
+    # Cloudflare answers Python's default User-Agent with error 1010 (seen live on skillbrew.io).
+    sent = []
+
+    class Reply:
+        status = 200
+
+        def read(self):
+            return b'{"ok": true, "state": "active"}'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(ingest_client.urllib.request, "urlopen", lambda req, timeout=None: sent.append(req) or Reply())
+    ingest_client.fetch_sitting_status("https://skillbrew.io/api/v1/cheating-detector/proctor/ingest/", "enr-1")
+    assert sent and sent[0].get_header("User-agent").startswith("SkillBrewProctorAgent/")

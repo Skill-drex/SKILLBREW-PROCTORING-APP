@@ -19,6 +19,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import version
+
 log = logging.getLogger("proctor-agent")
 
 KEY_HEADER = "X-SB-Client-Key"
@@ -98,6 +100,11 @@ def unwrap(body):
     return body
 
 
+# Cloudflare refuses Python's default User-Agent ("Python-urllib/3.x": error 1010, seen live on skillbrew.io), so
+# every request names the agent.
+USER_AGENT = f"SkillBrewProctorAgent/{version.VERSION} (+https://skillbrew.ai)"
+
+
 def site_headers(url: str, env=None) -> dict:
     """Extra headers for a URL on a site that has them (SB_SITE_HEADERS from a named dev build of the app:
     [{"domains": [...], "headers": {...}}]); {} for any other host or a bad value."""
@@ -124,7 +131,7 @@ def fetch_sitting_status(ingest_url: str, sid: str, key: str | None = None) -> d
     if check_ingest_url(ingest_url):
         return None
     url = status_url(ingest_url, sid)
-    req = urllib.request.Request(url, headers={**site_headers(url), **({KEY_HEADER: key} if key else {})}, method="GET")
+    req = urllib.request.Request(url, headers={**site_headers(url), "User-Agent": USER_AGENT, **({KEY_HEADER: key} if key else {})}, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
             body = unwrap(json.loads(r.read() or b"{}"))
@@ -190,7 +197,7 @@ class IngestClient:
         answers 200 as well, and the events would be gone."""
         body = json.dumps({"source": "agent", "session_id": sid, "instance_id": self.instance_id,
                            "sent_at": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"), "events": batch}).encode()
-        headers = {**site_headers(url), "Content-Type": "application/json"}
+        headers = {**site_headers(url), "User-Agent": USER_AGENT, "Content-Type": "application/json"}
         if key:
             headers[KEY_HEADER] = key  # unkeyed batches are stored but never counted
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
