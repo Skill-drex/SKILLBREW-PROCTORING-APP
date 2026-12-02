@@ -8,7 +8,8 @@ name: release-app
 # Unsigned unless the signing secrets are set (see proctor-app/README.md).
 #
 # Trigger: push a tag app-v<version> (must equal proctor-app/package.json "version"), or run it by hand with that tag.
-# The release is published only when every system built.
+# The release is published once Intel macOS, Windows and Linux built. Apple silicon runners are often unavailable for
+# a long time, so that build adds its installer to the published release whenever it gets a runner.
 
 on:
   push:
@@ -17,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag, e.g. app-v1.0.0 (created at the selected commit if it does not exist)"
+        description: "Release tag, e.g. app-v1.0.1 (created at the selected commit if it does not exist)"
         required: true
         type: string
 
@@ -39,61 +40,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15 # Apple silicon
-            tests_gate: true # the suites are developed and run on macOS
           - os: macos-15-intel
-            tests_gate: true
+            tests_gate: true # the suites are developed and run on macOS
           - os: windows-latest
             tests_gate: false # never run on Windows before: reported, not blocking
           - os: ubuntu-latest
             tests_gate: false # never run on Linux before: reported, not blocking
-    defaults:
-      run:
-        shell: bash
-        working-directory: proctor-app
+    env:
+      CSC_LINK: ${{ startsWith(matrix.os, 'macos') && secrets.MAC_CSC_LINK || '' }}
+      CSC_KEY_PASSWORD: ${{ startsWith(matrix.os, 'macos') && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+      APPLE_ID: ${{ startsWith(matrix.os, 'macos') && secrets.APPLE_ID || '' }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ startsWith(matrix.os, 'macos') && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+      APPLE_TEAM_ID: ${{ startsWith(matrix.os, 'macos') && secrets.APPLE_TEAM_ID || '' }}
+      WIN_CSC_LINK: ${{ startsWith(matrix.os, 'windows') && secrets.WIN_CSC_LINK || '' }}
+      WIN_CSC_KEY_PASSWORD: ${{ startsWith(matrix.os, 'windows') && secrets.WIN_CSC_KEY_PASSWORD || '' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/build-app
         with:
-          node-version: 24
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@v6
-
-      - name: Tag matches package.json
-        run: |
-          v="$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "app-v$v" ]; then echo "tag $TAG does not match package.json version ($v)"; exit 1; fi
-
-      - run: npm ci
-      - run: node node_modules/electron/install.js
-
-      - name: Agent tests (embedded mode)
-        continue-on-error: ${{ !matrix.tests_gate }}
-        working-directory: proctor-agent
-        run: uv run --no-project --with pytest python -m pytest -q tests/test_embedded.py
-
-      - name: App tests
-        continue-on-error: ${{ !matrix.tests_gate }}
-        run: npm test
-
-      - name: Installers
-        env:
-          CSC_LINK: ${{ runner.os == 'macOS' && secrets.MAC_CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
-          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
-          WIN_CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
-          WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
-        run: |
-          for v in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
-            [ -n "${!v}" ] || unset "$v"
-          done
-          npm run package
-          ls -la release
-
+          tag: ${{ env.TAG }}
+          tests_gate: ${{ matrix.tests_gate }}
       - uses: actions/upload-artifact@v4
         with:
           name: proctor-app-${{ matrix.os }}
@@ -111,7 +77,6 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -125,14 +90,47 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           v="${TAG#app-v}"
           notes="SkillBrew Proctor desktop app $v for macOS (Apple silicon and Intel), Windows and Linux.
 
           Not code-signed yet: macOS asks once (System Settings > Privacy & Security > Open Anyway), Windows SmartScreen asks once (More info > Run anyway).
-          The app runs only for the assessment and removes itself afterwards. Check downloads against SHA256SUMS.txt."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
+          The app runs only for the assessment and removes itself afterwards. Check downloads against SHA256SUMS.txt.
+          The Apple silicon installer is added to this release as soon as its build finishes."
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* -R "$REPO" --clobber
           else
-            gh release create "$TAG" dist/* --title "SkillBrew Proctor $v" --notes "$notes" --target "$GITHUB_SHA" --latest
+            gh release create "$TAG" dist/* -R "$REPO" --title "SkillBrew Proctor $v" --notes "$notes" --target "$GITHUB_SHA" --latest
           fi
+
+  build-apple-silicon:
+    needs: publish
+    runs-on: macos-15
+    permissions:
+      contents: write
+    env:
+      CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-app
+        with:
+          tag: ${{ env.TAG }}
+          tests_gate: "true"
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir sums && cd sums
+          gh release download "$TAG" -R "$REPO" -p SHA256SUMS.txt
+          cp ../proctor-app/release/SkillBrewProctor-mac-arm64.dmg .
+          grep -v "SkillBrewProctor-mac-arm64.dmg" SHA256SUMS.txt > sums.tmp || true
+          shasum -a 256 SkillBrewProctor-mac-arm64.dmg >> sums.tmp
+          mv sums.tmp SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" SkillBrewProctor-mac-arm64.dmg SHA256SUMS.txt -R "$REPO" --clobber

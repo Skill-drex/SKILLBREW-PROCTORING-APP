@@ -1,7 +1,7 @@
 {
   "name": "skillbrew-proctor-app",
   "productName": "SkillBrew Proctor",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "SkillBrew proctored assessments: the test window, lockdown, calibration and system checks in one desktop app.",
   "author": "SkillBrew",
   "homepage": "https://skillbrew.ai",
