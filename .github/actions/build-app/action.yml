@@ -53,6 +53,17 @@ runs:
         py=python3; command -v python3 >/dev/null || py=python
         time "$py" -c "import agent, control_server, probes, focus_guard, browser_hygiene, browser_tabs; print('ok')"
 
+    - name: Agent start check (diagnostic, never blocks)
+      shell: bash
+      working-directory: proctor-agent
+      run: |
+        py=python3; command -v python3 >/dev/null || py=python
+        secret="$("$py" -c "import secrets; print(secrets.token_urlsafe(32))")"
+        start=$(date +%s)
+        ( echo "$secret"; sleep 25 ) | perl -e 'alarm 20; exec @ARGV' "$py" -X faulthandler agent.py --embedded --ingest http://127.0.0.1:9/ingest > start.out 2> start.err || true
+        echo "seconds: $(( $(date +%s) - start ))"; echo "--- stdout"; head -5 start.out; echo "--- stderr"; tail -40 start.err
+        rm -f start.out start.err
+
     - name: Agent tests (embedded mode)
       shell: bash
       working-directory: proctor-agent
