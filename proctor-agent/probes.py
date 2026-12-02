@@ -493,6 +493,50 @@ def parse_macos_displays(out: str) -> list[dict]:
     return shown
 
 
+def parse_xrandr_mirroring(out: str) -> bool:
+    """`xrandr --listmonitors` rows ("0: +*eDP-1 1920/344x1080/193+0+0  eDP-1"): two monitors at the same place mirror."""
+    spots = re.findall(r"\d+/\d+x\d+/\d+([+-]\d+[+-]\d+)", out)
+    return len(spots) != len(set(spots))
+
+
+def windows_mirroring() -> bool | None:  # pragma: no cover - needs Windows
+    """Duplicated screens: two active display paths that start at the same source. None when it cannot be read."""
+    import ctypes
+
+    class Path(ctypes.Structure):  # DISPLAYCONFIG_PATH_INFO, only the start of the source part is read
+        _fields_ = [("adapter_low", ctypes.c_uint32), ("adapter_high", ctypes.c_int32), ("source_id", ctypes.c_uint32),
+                    ("rest", ctypes.c_byte * 60)]
+
+    class Mode(ctypes.Structure):  # DISPLAYCONFIG_MODE_INFO
+        _fields_ = [("raw", ctypes.c_uint64 * 8)]
+
+    u = ctypes.windll.user32
+    paths, modes = ctypes.c_uint32(), ctypes.c_uint32()
+    only_active = 2
+    if u.GetDisplayConfigBufferSizes(only_active, ctypes.byref(paths), ctypes.byref(modes)):
+        return None
+    pa, ma = (Path * paths.value)(), (Mode * modes.value)()
+    if u.QueryDisplayConfig(only_active, ctypes.byref(paths), pa, ctypes.byref(modes), ma, None):
+        return None
+    sources = [(p.adapter_low, p.adapter_high, p.source_id) for p in pa[: paths.value]]
+    return len(sources) != len(set(sources))
+
+
+def mirroring_probe(displays: dict) -> bool | None:
+    """Is the screen mirrored to another one? None when this system cannot tell (Wayland, a failed call)."""
+    try:
+        if SYSTEM == "Darwin":
+            return None if displays.get("error") else any(d.get("mirror") for d in displays.get("displays", []))
+        if SYSTEM == "Windows":
+            return windows_mirroring()
+        if SYSTEM == "Linux" and not os.environ.get("WAYLAND_DISPLAY"):
+            out, err = run(["xrandr", "--listmonitors"])
+            return None if err else parse_xrandr_mirroring(out)
+    except Exception:  # noqa: BLE001 - never let one probe stop the scan
+        return None
+    return None
+
+
 def displays_probe() -> dict:
     if SYSTEM == "Darwin":
         out, err = run_cached(["system_profiler", "SPDisplaysDataType", "-json"], DISPLAYS_TTL_S, timeout=15)

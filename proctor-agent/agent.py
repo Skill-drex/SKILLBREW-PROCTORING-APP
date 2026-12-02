@@ -17,6 +17,8 @@ minimal env, scan deadline).
 
 Run:   python3 proctor-agent/agent.py [--session enr-123] [--ingest https://ingest.example/ingest] [--interval 5]
        (plain http:// only to a loopback ingest, e.g. http://127.0.0.1:8787/ingest)
+       The SkillBrew backend instead of the lab ingest service: an ingest URL ending in "/ingest/", e.g.
+       --ingest https://api.skillbrew.ai/api/v1/cheating-detector/proctor/ingest/ (ingest_client.is_backend_url).
 Packaged build (installer.py): opened with no arguments from outside its install root, it installs itself for this user
 and starts the installed copy; the installed copy runs the agent. --install, --uninstall, --status, --version.
 The developer app binds the session itself: POST http://127.0.0.1:8791/session {"session_id": "enr-123", "key": "<agent key>"}.
@@ -60,6 +62,7 @@ DEV_INGEST_URL = "http://127.0.0.1:8787/ingest"
 LOCAL_UNINSTALL_IDLE_S = 15 * 60
 PLATFORM_NAMES = {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}
 HOST_RE = control_server.HOST_RE
+FINISH_WAIT_S = 5.0  # embedded: the app ends the process after 8 s
 SCAN_DEADLINE_S = 12.0  # a whole scan, every tool run included; the server marks the agent stale after 20 s
 log = logging.getLogger("proctor-agent")
 
@@ -251,13 +254,16 @@ class Agent:
     """Scan state and orchestration. Transport lives in IngestClient, the sitting binding and its end in
     SittingLifecycle, the local API in control_server and the focus guard in focus_guard."""
 
-    def __init__(self, ingest_url: str, interval: float = 5.0, session_id: str | None = None, slow_every: int = 6):
+    def __init__(self, ingest_url: str, interval: float = 5.0, session_id: str | None = None, slow_every: int = 6, embedded: bool = False):
+        self.test_browser: str | None = None  # the browser the test page was found in (control_server /browser)
+        self.embedded = embedded  # a child of the desktop app: no install of its own, so nothing to remove
+        self.mirroring: bool | None = None
         self.interval = interval
         self.instance_id = f"agent-{uuid.uuid4().hex[:12]}"
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self.client = ingest_client.IngestClient(ingest_url, self.instance_id, self._lock)
-        self.sitting = sitting.SittingLifecycle(session_id, install_state.load())  # install record: None in a source checkout
+        self.sitting = sitting.SittingLifecycle(session_id, None if embedded else install_state.load())  # install record: None in a source checkout
         self.prev: dict = {}
         self.streaks: dict = {}
         self.baseline_inputs: set | None = None
@@ -269,7 +275,7 @@ class Agent:
         self.last_heartbeat_at = 0.0  # monotonic: last agent_heartbeat queued (by a scan or the heartbeat thread)
         self.slow_every = slow_every
         self._n = 0
-        self.guard = FocusGuard(self)
+        self.guard = FocusGuard(self, embedded=embedded)
 
     # ---- delegated state (kept as attributes of the agent for callers and tests)
     def _delegate(name, target):  # noqa: N805 - class-body helper
@@ -294,13 +300,26 @@ class Agent:
         self.prev_counters, self.new_procs = None, probes.NewProcessTracker()
         self.live = remote_live.LiveSessionTracker()
 
-    def bind(self, session_id: str, key: str | None = None) -> bool:
+    def bind(self, session_id: str, key: str | None = None, ingest_url: str | None = None) -> bool:
+        """ingest_url (embedded only): the server this sitting belongs to. The same id on another server is another sitting."""
         if not self.sitting.valid(session_id, key):
             return False
         with self._lock:
+            if self.embedded and (session_id != self.session_id or (ingest_url and ingest_url != self.client.url)):
+                self.client.archive(self.session_id, self.source_key)
+            if ingest_url and ingest_url != self.client.url:
+                self.sitting.unbind()
+                self.client.url = ingest_url
+            first_key = key is not None and self.source_key is None
             if self.sitting.bind(session_id, key):
                 self._reset_scan_state()
                 self.client.clear()
+                self._queue("agent_hello", {"version": VERSION, "host": host_info(), "interval_s": self.interval})
+            elif first_key:
+                # The app binds before the lockdown issues the key. The server ignores what was sent unsigned, so announce
+                # everything still active again. The device baseline and process / live-session trackers carry on. Not for
+                # a replaced key: its findings are already stored signed, and a second start would count them twice.
+                self.prev, self.streaks = {}, {}
                 self._queue("agent_hello", {"version": VERSION, "host": host_info(), "interval_s": self.interval})
         install_state.touch_active(self.install_rec, session_id, key=self.source_key)
         return True
@@ -317,6 +336,8 @@ class Agent:
         """Detach from the sitting after a last flush, so heartbeats stop once the test is over."""
         self.flush()
         with self._lock:
+            if self.embedded:
+                self.client.archive(self.session_id, self.source_key)
             self.sitting.unbind()
             self._reset_scan_state()
 
@@ -325,7 +346,9 @@ class Agent:
 
     def tick(self, scan: dict | None = None):
         scan = scan or scan_once()
+        mirroring = probes.mirroring_probe(scan["displays"]) if self.embedded else None
         with self._lock:
+            self.mirroring = mirroring
             self.last_scan, self.last_scan_at = scan, time.time()
             if not self.session_id:
                 return []
@@ -396,7 +419,9 @@ class Agent:
         res = self.client.flush(lambda: (self.session_id, self.source_key))
         if res is not None:
             with self._lock:
-                self.sitting.on_ingest_response(res["response"], res["keyed"])
+                # A late answer about an earlier sitting says nothing about this one.
+                if res.get("target", (self.session_id, self.ingest_url)) == (self.session_id, self.ingest_url):
+                    self.sitting.on_ingest_response(res["response"], res["keyed"])
         self._check_sitting_over()
 
     def _check_sitting_over(self):
@@ -409,7 +434,8 @@ class Agent:
             return {"ok": True, "agent": "skillbrew-proctor-agent", "version": VERSION, "session_id": self.session_id,
                     "last_scan_at": self.last_scan_at, "alive": self.last_scan_at is not None and time.time() - self.last_scan_at < 3 * self.interval + 10,
                     "findings": active, "queued": len(self.outbox), "sent": self.sent, "failed": self.failed,
-                    "lockdown": self.lockdown, "focus_guard": self.guard.state()}
+                    "lockdown": self.lockdown, "focus_guard": self.guard.state(),
+                    **({"displays": {"count": (self.last_scan or {}).get("displays", {}).get("count"), "mirroring": self.mirroring}} if self.embedded else {})}
 
     def health(self) -> dict:
         """GET /health: public and read-only, so the extension can tell whether an agent is installed and which."""
@@ -470,6 +496,8 @@ class Agent:
         while not self._stop.wait(max(1.0, self.interval / 2)):
             try:
                 self.heartbeat_if_due()
+                if self.client.archived:
+                    self.client.flush_archived()
             except Exception:  # noqa: BLE001 - must never die
                 log.exception("heartbeat failed")
 
@@ -486,6 +514,14 @@ class Agent:
             if ticks % 12 == 0:  # ~once a minute: keep the install record's last-active time fresh for the stale check
                 install_state.touch_active(self.install_rec, self.session_id, key=self.source_key)
             self._stop.wait(self.interval)
+
+    def finish(self, wait_s: float = FINISH_WAIT_S):
+        """The app is gone or done with us: send everything that is left, within the time the app waits for us."""
+        end = time.monotonic() + wait_s
+        with self._lock:
+            self.client.archive(self.session_id, self.source_key)
+        while not self.client.flush_archived() and time.monotonic() < end:
+            time.sleep(0.5)
 
     def stop(self):
         self._stop.set()
@@ -532,6 +568,39 @@ def default_ingest_url(environ=None, frozen=None) -> str:
     return environ.get("INGEST_URL") or (PROD_INGEST_URL if frozen else DEV_INGEST_URL)
 
 
+def run_embedded(ingest: str, interval: float, stdin=None, stdout=None, agent=None) -> int:
+    """Child process of the desktop app (proctor-app/src/main/agent-process.mjs). The first stdin line is the app's secret;
+    the answer is one line {"ready": true, "port": n}. When stdin closes the app is gone: send what is left and end."""
+    stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
+    secret = stdin.readline().strip()
+    if not control_server.APP_SECRET_RE.fullmatch(secret):
+        print("proctor-agent: --embedded needs the app's secret on stdin", file=sys.stderr)
+        return 2
+    agent = agent or Agent(ingest, interval, embedded=True)
+    handler = control_server.make_handler(
+        agent, browser_precheck, app_secret=secret)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def wait_for_app():
+        try:
+            while stdin.readline():
+                pass
+        except (OSError, ValueError):
+            pass
+        agent.stop()
+
+    threading.Thread(target=wait_for_app, daemon=True, name="app-watch").start()
+    print(json.dumps({"ready": True, "port": srv.server_address[1]}), file=stdout, flush=True)
+    try:
+        agent.run()
+        agent.finish()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    return 0
+
+
 def _strip_launch_args(argv: list[str]) -> list[str]:
     """macOS LaunchServices may add -psn_0_<n> when an .app is opened from Finder; it is not ours."""
     return [a for a in argv if not a.startswith("-psn_")]
@@ -546,6 +615,7 @@ def main(argv=None, ctx=None):
                          f"{PROD_INGEST_URL} in a packaged build and {DEV_INGEST_URL} from source")
     ap.add_argument("--interval", type=float, default=float(os.environ.get("AGENT_INTERVAL_S", 5)))
     ap.add_argument("--port", type=int, default=int(os.environ.get("AGENT_PORT", 8791)))
+    ap.add_argument("--embedded", action="store_true", help="run as a child process of the desktop app (secret on stdin, free port)")
     ap.add_argument("--once", action="store_true", help="print one scan as JSON and exit")
     ap.add_argument("--install", action="store_true", help="install this packaged build for this user (or upgrade) and start it")
     ap.add_argument("--uninstall", action="store_true", help="remove this install (startup entry + files) and exit")
@@ -589,6 +659,8 @@ def main(argv=None, ctx=None):
         log.error("refusing to start: --ingest %s", err)
         print(f"proctor-agent: refusing to start: {err}", file=sys.stderr)
         return 2
+    if a.embedded:
+        return run_embedded(ingest, a.interval)
     if login_time_self_check(ingest):
         log.info("sitting is over; removed self and exiting")
         return None

@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SkillBrew Proctor</title><link rel="stylesheet" href="ui.css">
+<style>body{width:300px}</style></head>
+<body>
+  <h1>SkillBrew Proctor</h1>
+  <div id="status" class="muted">Not recording</div>
+  <div id="sid" class="mono"></div>
+  <div class="row"><button id="toggle">Start session</button><span id="ingest" class="muted"></span></div>
+  <div id="warn" class="muted"></div>
+  <table class="counters">
+    <tr><td>Tab switches</td><td id="c-tabs">0</td></tr>
+    <tr><td>Left the app (count)</td><td id="c-focus">0</td></tr>
+    <tr><td>Left the app (total seconds)</td><td id="c-secs">0</td></tr>
+    <tr><td>Flagged sites</td><td id="c-flag">0</td></tr>
+    <tr><td>Displays</td><td id="c-disp">0</td></tr>
+  </table>
+  <div class="row"><span>System checks:</span><span id="agent" class="muted">checking...</span></div>
+  <div class="row"><a href="timeline.html" target="_blank">Open timeline</a></div>
+  <script src="popup.js"></script>
+</body></html>

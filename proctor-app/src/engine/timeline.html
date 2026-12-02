@@ -1,0 +1,15 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SkillBrew Proctor - session timeline</title><link rel="stylesheet" href="ui.css"></head>
+<body>
+  <h1>Session timeline</h1>
+  <div class="row">
+    <label>Type <select id="type"><option value="">all</option></select></label>
+    <label><input type="checkbox" id="flagged"> flagged only</label>
+    <label>Min severity <select id="sev"><option value="">any</option><option>info</option><option>low</option><option>medium</option><option>high</option></select></label>
+    <label><input type="checkbox" id="hb"> show heartbeats</label>
+    <button id="export">Export JSON</button>
+    <span id="count" class="muted"></span>
+  </div>
+  <div id="list"></div>
+  <script type="module" src="timeline.js"></script>
+</body></html>

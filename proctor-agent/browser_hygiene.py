@@ -303,6 +303,9 @@ def sweep(browser: str, origin: str, marker: str | None, dry: bool = False, mac_
         r = mac_sweep(browser, origin, dry=dry)
         if not r.get("ok"):
             return r
+        if r.get("note"):
+            # The test window was not found in this browser: the test may be in another one. Quit nothing.
+            return {**r, "browser": browser, "other_browsers": []}
         procs = procs_fn()
         others = other_browser_processes(procs, browser)
         if not dry and others:

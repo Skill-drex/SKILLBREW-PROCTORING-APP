@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SkillBrew Proctor - calibration</title>
+  <link rel="stylesheet" href="calibrate.css">
+</head>
+<body>
+  <main id="wizard">
+    <header>
+      <h1>SkillBrew Proctor calibration</h1>
+      <p class="muted" id="intro">Finish every step once. Your assessment opens again automatically when you are done.</p>
+      <ol id="steps">
+        <li data-step="env">Screen &amp; browser</li>
+        <li data-step="media">Camera &amp; microphone</li>
+        <li data-step="face">Face</li>
+        <li data-step="gaze">Eye tracking</li>
+        <li data-step="warmup">Typing</li>
+        <li data-step="done">Done</li>
+      </ol>
+    </header>
+
+    <section id="step-env" hidden>
+      <h2>Screen &amp; browser</h2>
+      <p class="muted">Use one screen only. Turn off screen mirroring and remote-control or screen-recording apps.</p>
+      <ul id="env-list" class="checks"></ul>
+      <div class="row"><button id="env-recheck" class="secondary">Check again</button><button id="env-next" disabled>Continue</button></div>
+    </section>
+
+    <section id="step-media" hidden>
+      <h2>Camera &amp; microphone</h2>
+      <p class="muted">Allow camera and microphone when your computer asks.</p>
+      <div class="media">
+        <video id="video" autoplay playsinline muted></video>
+        <div class="media-side">
+          <label>Camera<br><select id="cam-select"></select></label>
+          <label>Microphone<br><select id="mic-select"></select></label>
+          <p>Microphone level</p>
+          <div class="meter"><div id="mic-level"></div></div>
+          <p class="muted">Say something; the bar must move.</p>
+          <ul id="media-list" class="checks"></ul>
+        </div>
+      </div>
+      <div class="row"><button id="media-start">Allow camera &amp; microphone</button><button id="media-next" disabled>Continue</button></div>
+    </section>
+
+    <section id="step-face" hidden>
+      <h2>Face</h2>
+      <p class="muted">Sit 50-70 cm from the screen, face evenly lit, only you in view. Hold still for a moment.</p>
+      <div class="media">
+        <video id="video-face" autoplay playsinline muted></video>
+        <div class="media-side"><ul id="face-list" class="checks"></ul><p id="face-msg" class="muted"></p></div>
+      </div>
+      <div class="row"><button id="face-next" disabled>Continue</button></div>
+    </section>
+
+    <section id="step-gaze" hidden>
+      <h2>Eye tracking</h2>
+      <p class="muted">The screen goes fullscreen. Look at each red dot until it moves. Move your eyes, not your head.
+        First 5 calibration dots, then 4 check dots.</p>
+      <p id="gaze-msg"></p>
+      <div class="row"><button id="gaze-start">Start eye calibration</button><button id="gaze-next" disabled>Continue</button></div>
+    </section>
+
+    <section id="step-warmup" hidden>
+      <h2>Typing check</h2>
+      <p class="muted">Copy the text below into the box for one minute. It starts with your first key. Only how fast and evenly you type is recorded, never what you type. You can skip this.</p>
+      <p id="warmup-text" class="passage"></p>
+      <textarea id="warmup-input" rows="5" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+      <p id="warmup-msg" class="muted"></p>
+      <div class="row"><button id="warmup-next" disabled>Continue</button><button id="warmup-skip" class="secondary">Skip</button></div>
+    </section>
+
+    <section id="step-done" hidden>
+      <h2 id="done-title">Calibration complete</h2>
+      <ul id="done-list" class="checks"></ul>
+      <div class="row"><button id="finish">Return to my assessment</button></div>
+    </section>
+  </main>
+
+  <div id="overlay" hidden><div id="dot"></div><p id="overlay-msg"></p></div>
+  <script type="module" src="calibrate.js"></script>
+</body>
+</html>

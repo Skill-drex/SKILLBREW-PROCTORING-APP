@@ -6,8 +6,11 @@
 Produces, in packaging/dist/release/ (or --out), the names the extension downloads from <release_base>/<name> for the
 OS this runs on, plus SHA256SUMS.txt over the assets in that directory:
 
-    SkillBrewProctor-macos-arm64.zip      SkillBrewProctor.app for Apple silicon (Chrome reports arch "arm")
-    SkillBrewProctor-macos-x64.zip        SkillBrewProctor.app for Intel Macs (Chrome reports arch "x86-64")
+    SkillBrewProctor-macos-arm64.pkg      per-user installer for Apple silicon (Chrome reports arch "arm"); what the
+                                          extension downloads and opens (packaging/macpkg.py)
+    SkillBrewProctor-macos-x64.pkg        the same for Intel Macs (Chrome reports arch "x86-64")
+    SkillBrewProctor-macos-arm64.zip      the bare SkillBrewProctor.app (opened by hand, it installs itself), kept for
+    SkillBrewProctor-macos-x64.zip        extension builds from before the .pkg
     SkillBrewProctor-windows-x64.exe      onefile, no console window
     SkillBrewProctor-linux-x86_64         onefile
 
@@ -39,13 +42,17 @@ MAC_ASSETS = {
     "arm64": "SkillBrewProctor-macos-arm64.zip",
     "x86_64": "SkillBrewProctor-macos-x64.zip",
 }
+MAC_PKGS = {
+    "arm64": "SkillBrewProctor-macos-arm64.pkg",
+    "x86_64": "SkillBrewProctor-macos-x64.pkg",
+}
 ASSETS = {
     "darwin": MAC_ASSETS["arm64"],  # the native build's name; mac_asset_names() gives the names per arch
     "win32": "SkillBrewProctor-windows-x64.exe",
     "linux": "SkillBrewProctor-linux-x86_64",
 }
 # Every name a release carries (SHA256SUMS.txt covers each one present).
-ALL_ASSETS = (MAC_ASSETS["arm64"], MAC_ASSETS["x86_64"], ASSETS["win32"], ASSETS["linux"])
+ALL_ASSETS = (MAC_PKGS["arm64"], MAC_PKGS["x86_64"], MAC_ASSETS["arm64"], MAC_ASSETS["x86_64"], ASSETS["win32"], ASSETS["linux"])
 SUMS = "SHA256SUMS.txt"
 EXTENSION_ID_RE = re.compile(r"^[a-p]{32}$")
 
@@ -110,6 +117,11 @@ def mac_asset_names(arch: str) -> list[str]:
     raise SystemExit(f"unsupported macOS build arch {arch!r} (expected arm64, x86_64 or universal2)")
 
 
+def mac_pkg_names(arch: str) -> list[str]:
+    """The .pkg names a macOS build of `arch` is written under (same rule as mac_asset_names)."""
+    return [n.replace(".zip", ".pkg") for n in mac_asset_names(arch)]
+
+
 def run_pyinstaller(env: dict, work: str, dist: str) -> None:
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN",
            "--workpath", work, "--distpath", dist, os.path.join(HERE, "SkillBrewProctor.spec")]
@@ -172,6 +184,16 @@ def build(out: str, target_arch: str | None, skip_smoke: bool, keep: bool = Fals
         subprocess.run(["/usr/bin/ditto", "-c", "-k", "--norsrc", "--noextattr", "--noacl", "--keepParent", app, asset], check=True)
         for other in assets[1:]:  # universal2: the same bytes under the other processor's name
             shutil.copyfile(asset, other)
+        sys.path.insert(0, HERE)
+        try:
+            import macpkg
+        finally:
+            sys.path.pop(0)
+        pkgs = [os.path.join(out, n) for n in mac_pkg_names(arch)]
+        macpkg.build_pkg(app, ver, arch, pkgs[0], os.path.join(tmp, "pkg"))
+        for other in pkgs[1:]:
+            shutil.copyfile(pkgs[0], other)
+        assets = pkgs + assets
         archs = subprocess.run(["/usr/bin/lipo", "-archs", exe], capture_output=True, text=True, check=False).stdout.strip()
         wanted = {"universal2": {"arm64", "x86_64"}}.get(arch, {arch})
         if archs and not wanted <= set(archs.split()):

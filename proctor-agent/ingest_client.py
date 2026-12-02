@@ -23,6 +23,7 @@ log = logging.getLogger("proctor-agent")
 KEY_HEADER = "X-SB-Client-Key"
 MAX_OUTBOX = 2000
 BATCH_SIZE = 200
+MAX_ARCHIVED = 10
 
 
 def _is_loopback(host: str) -> bool:
@@ -32,6 +33,16 @@ def _is_loopback(host: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is an error: urllib would repeat the request, sitting key included, to whatever host it names."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+urllib.request.install_opener(urllib.request.build_opener(_NoRedirect))  # used by every urlopen() of the agent
 
 
 def check_ingest_url(url: str) -> str | None:
@@ -52,10 +63,38 @@ def check_ingest_url(url: str) -> str | None:
     return "the ingest URL must be https:// (or http:// to a loopback host)"
 
 
+# Two server flavours, told apart by the ingest URL alone (so the agent's one --ingest / INGEST_URL setting is the API base):
+#   lab ingest service   https://host/ingest                                   paths at the root, no trailing slash
+#   SkillBrew backend    https://host/api/v1/cheating-detector/proctor/ingest/  Django routes, trailing slash, replies in
+#                        the {status, status_code, message, data} envelope
+def is_backend_url(ingest_url: str) -> bool:
+    """True for a SkillBrew-backend ingest URL (Django style: it ends in "/ingest/")."""
+    return (ingest_url or "").endswith("/ingest/")
+
+
+def enrollment_id_of(sid: str) -> str | None:
+    """"enr-123" -> "123" (the backend addresses a sitting by its enrollment id), else None."""
+    if isinstance(sid, str) and sid.startswith("enr-") and sid[4:].isdigit():
+        return sid[4:]
+    return None
+
+
 def status_url(ingest_url: str, sid: str) -> str:
-    """The ingest URL is the POST endpoint (.../ingest); the agent status route is a sibling."""
+    """The ingest URL is the POST endpoint (.../ingest or .../ingest/); the agent status route is a sibling."""
+    if is_backend_url(ingest_url):
+        base = ingest_url[: -len("ingest/")]
+        return f"{base}agent-status/{urllib.parse.quote(enrollment_id_of(sid) or sid, safe='')}/"
     base = ingest_url[: -len("/ingest")] if ingest_url.endswith("/ingest") else ingest_url.rstrip("/")
     return f"{base}/agent/status/{urllib.parse.quote(sid, safe='')}"
+
+
+def unwrap(body):
+    """The reply in the lab's flat shape: a backend envelope {status, status_code, message, data} becomes its data
+    (an error envelope becomes {ok: False, error: message}); a lab reply passes through."""
+    if isinstance(body, dict) and isinstance(body.get("status"), bool) and "status_code" in body:
+        data = body.get("data") if isinstance(body.get("data"), dict) else {}
+        return dict(data) if body["status"] else {"ok": False, "error": body.get("message"), **data}
+    return body
 
 
 def fetch_sitting_status(ingest_url: str, sid: str, key: str | None = None) -> dict | None:
@@ -65,7 +104,7 @@ def fetch_sitting_status(ingest_url: str, sid: str, key: str | None = None) -> d
     req = urllib.request.Request(status_url(ingest_url, sid), headers={KEY_HEADER: key} if key else {}, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
-            body = json.loads(r.read() or b"{}")
+            body = unwrap(json.loads(r.read() or b"{}"))
         return body if isinstance(body, dict) else None
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
         return None
@@ -83,6 +122,7 @@ class IngestClient:
         self.seq = 0
         self.sent = 0
         self.failed = 0
+        self.archived: list[dict] = []  # unsent events of earlier sittings, each with its own server, id and key
         self._flush_lock = threading.Lock()  # concurrent flushes would resend, then delete, unsent events
         self._refused_logged = False
 
@@ -99,6 +139,52 @@ class IngestClient:
         """Caller holds `lock`."""
         self.outbox = []
 
+    def archive(self, sid: str | None, key: str | None) -> None:
+        """Caller holds `lock`. The sitting is over or replaced: its unsent events are kept for flush_archived()."""
+        if self.outbox and sid:
+            self.archived = [*self.archived, {"url": self.url, "sid": sid, "key": key, "events": self.outbox}][-MAX_ARCHIVED:]
+        self.outbox = []
+
+    def flush_archived(self) -> bool:
+        """Sends what earlier sittings left. A server that fails does not hold up another. -> True when nothing is left."""
+        with self._flush_lock:
+            down = set()
+            for box in list(self.archived):
+                while box["events"] and box["url"] not in down:
+                    batch = box["events"][:BATCH_SIZE]
+                    ok, rejected, _ = self._post(box["url"], box["sid"], box["key"], batch)
+                    if not ok and not rejected:
+                        down.add(box["url"])
+                        break
+                    with self.lock:
+                        del box["events"][:len(batch)]
+            with self.lock:
+                self.archived = [b for b in self.archived if b["events"]]
+                return not self.archived
+
+    def _post(self, url: str, sid: str, key: str | None, batch: list[dict]) -> tuple[bool, bool, dict | None]:
+        """-> (saved, rejected for good, reply). Saved only when the server says ok: true: a sign-in page or a proxy
+        answers 200 as well, and the events would be gone."""
+        body = json.dumps({"source": "agent", "session_id": sid, "instance_id": self.instance_id,
+                           "sent_at": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"), "events": batch}).encode()
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers[KEY_HEADER] = key  # unkeyed batches are stored but never counted
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                resp = unwrap(json.loads(r.read() or b"{}"))
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
+            self.failed += len(batch)
+            # A ValueError from a bad header repr()s the header value (the agent key): log its type only.
+            log.warning("ingest unreachable: %s", type(e).__name__ if isinstance(e, ValueError) else e)
+            return False, isinstance(e, urllib.error.HTTPError) and e.code in (400, 413, 422), None
+        if not isinstance(resp, dict) or resp.get("ok") is not True:
+            self.failed += len(batch)
+            log.warning("ingest did not confirm the batch")
+            return False, False, None
+        return True, False, resp
+
     def flush(self, current) -> dict | None:
         """Sends the oldest batch. `current()` -> (session_id, key), read under `lock`. Returns
         {"response": parsed body or None, "keyed": bool} after a request completed with HTTP 200, else None."""
@@ -108,32 +194,20 @@ class IngestClient:
                 if not self.outbox or not sid or not self.url:
                     return None
                 batch = self.outbox[:BATCH_SIZE]
+                url = self.url  # with its sitting and key: another sitting may belong to another server
             err = self.transport_error()
             if err:
                 if not self._refused_logged:
                     self._refused_logged = True
                     log.error("not sending to the ingest URL: %s", err)
                 return None
-            body = json.dumps({"source": "agent", "session_id": sid, "instance_id": self.instance_id,
-                               "sent_at": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"), "events": batch}).encode()
-            headers = {"Content-Type": "application/json"}
-            if key:
-                headers[KEY_HEADER] = key  # unkeyed batches are stored but never counted
-            req = urllib.request.Request(self.url, data=body, headers=headers, method="POST")
-            try:
-                with urllib.request.urlopen(req, timeout=5) as r:
-                    resp = json.loads(r.read() or b"{}")
-            except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
-                self.failed += len(batch)
-                # A ValueError from a bad header repr()s the header value (the agent key): log its type only.
-                log.warning("ingest unreachable: %s", type(e).__name__ if isinstance(e, ValueError) else e)
-                if isinstance(e, urllib.error.HTTPError) and e.code in (400, 413, 422):
-                    with self.lock:  # the server will never accept this batch: do not let it block every later one
-                        if current()[0] == sid:
-                            del self.outbox[:len(batch)]
-                return None
+            ok, rejected, resp = self._post(url, sid, key, batch)
             with self.lock:
-                if current()[0] == sid:
+                # A batch the server will never accept goes too: it must not block every later one.
+                if (ok or rejected) and current()[0] == sid and self.url == url:
                     del self.outbox[:len(batch)]
-                self.sent += len(batch)
-            return {"response": resp if isinstance(resp, dict) else None, "keyed": bool(key)}
+                if ok:
+                    self.sent += len(batch)
+            if not ok:
+                return None
+            return {"response": resp, "keyed": bool(key), "target": (sid, url)}

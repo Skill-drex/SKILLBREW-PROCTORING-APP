@@ -357,11 +357,14 @@ class FocusGuardMore(unittest.TestCase):
                 self.assertIsNone(A.frontmost_app())
             with mock.patch.object(P, "run", side_effect=lambda cmd, timeout=8.0, env=None: ("ASN:1", None) if cmd[1] == "front" else ("junk", None)):
                 self.assertIsNone(A.frontmost_app())
-            with mock.patch.object(P, "run", return_value=("", None)) as m:
+            running = "  7 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n"
+            with mock.patch.object(P, "run", side_effect=lambda cmd, timeout=8.0, env=None: (running, None) if cmd[0] == "ps" else ("", None)) as m:
                 self.assertTrue(A.activate_app("Google Chrome"))
-                self.assertEqual(m.call_args.args[0], ["open", "-a", "Google Chrome"])
-            with mock.patch.object(P, "run", return_value=("", "open: not found")):
-                self.assertFalse(A.activate_app("X"))
+                self.assertEqual(m.call_args.args[0], ["open", "-a", "/Applications/Google Chrome.app"])
+                self.assertFalse(A.activate_app("X"), "not running: never started")
+                self.assertEqual(m.call_args.args[0][0], "ps")
+            with mock.patch.object(P, "run", side_effect=lambda cmd, timeout=8.0, env=None: (running, None) if cmd[0] == "ps" else ("", "open: failed")):
+                self.assertFalse(A.activate_app("Google Chrome"))
 
     def make(self, supported=True, fronts=()):
         ag = A.Agent("")
@@ -454,7 +457,7 @@ class IngestServer:
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 outer.seen.append({"key": self.headers.get("X-SB-Client-Key"), "body": json.loads(body)})
-                step = outer.script.pop(0) if outer.script else (200, b"{}")
+                step = outer.script.pop(0) if outer.script else (200, b'{"ok": true}')
                 if step == "drop":
                     self.connection.close()
                     return
@@ -502,9 +505,13 @@ class Flush(unittest.TestCase):
         ag, _ = self.agent([(200, b"[1,2]")])
         ag.flush()
         self.assertIsNone(ag.lockdown)
-        ag, _ = self.agent([(200, b"")])
-        ag.flush()
-        self.assertEqual((ag.sent, ag.outbox), (1, []))
+        # A 200 that does not say ok: true saved nothing (a sign-in page, a proxy): the event stays and is sent again.
+        for reply in (b"", b"{}", b"null", b"[]", b'"ok"', b'{"ok": false}', b'{"ok": "true"}', b"<html>Sign in</html>"):
+            ag, _ = self.agent([(200, reply)])
+            ag.flush()
+            self.assertEqual((ag.sent, len(ag.outbox)), (0, 1), reply)
+            ag.flush()
+            self.assertEqual((ag.sent, ag.outbox), (1, []), reply)
 
     def test_server_down_keeps_the_batch_for_retry(self):
         ag, _ = self.agent([(503, b"{}")])

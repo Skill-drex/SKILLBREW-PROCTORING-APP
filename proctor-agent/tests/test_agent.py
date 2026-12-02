@@ -276,8 +276,9 @@ class BrowserSweepTests(unittest.TestCase):
                 mock.patch.object(A.probes, "run", side_effect=lambda cmd, timeout=8.0: (seen.append(cmd), ("0,0\n", None))[1]):
             A.sweep_browser("Google Chrome", "http://localhost:3001", dry=True)
             A.sweep_browser("Google Chrome", "http://localhost:3001")
-        self.assertEqual(seen[0][-2:], ["http://localhost:3001", "check"])
-        self.assertEqual(seen[1][-1], "http://localhost:3001")
+        scripts = [c for c in seen if c[0] == "osascript"]
+        self.assertEqual(scripts[0][-2:], ["http://localhost:3001", "check"])
+        self.assertEqual(scripts[1][-1], "http://localhost:3001")
 
 
 class BrowserPrecheckTests(unittest.TestCase):
@@ -441,5 +442,56 @@ class TestSourceKey(unittest.TestCase):
             self.assertEqual(seen[-1], "k-agent")
             ag.bind("enr-2")  # a different sitting drops the old key
             self.assertIsNone(ag.source_key)
+        finally:
+            srv.shutdown()
+
+    def test_findings_active_before_the_key_are_sent_again_signed(self):
+        """The app binds the agent before the lockdown issues its key. The verdict ignores unsigned rows and starts a
+        finding only at its event, so a tool opened before the test must be announced again once the key is known."""
+        from http.server import BaseHTTPRequestHandler
+        rows = []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                rows.extend((self.headers.get("X-SB-Client-Key"), e["type"]) for e in body["events"])
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"ok": true}')
+
+        def scan():
+            return {"scan_ms": 1, "process_count": 1, "processes": {}, "remote_session": {}, "network": {}, "displays": {"count": 1},
+                    "inputs": {}, "media": {}, "vm": {},
+                    "automation": {"debuggable": [{"pid": 101, "browser": "google chrome", "flag": "remote-debugging-port", "port": 9222}]}}
+
+        def sent(key, etype):
+            return rows.count((key, etype))
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            ag = A.Agent(f"http://127.0.0.1:{srv.server_address[1]}/ingest")
+            ag.bind("enr-1")
+            for _ in range(A.CONFIRM_SCANS):
+                ag.tick(scan())
+            self.assertEqual(sent(None, "browser_remote_debugging"), 1)
+            ag.bind("enr-1", "k-agent")
+            for _ in range(A.CONFIRM_SCANS):
+                ag.tick(scan())
+            self.assertEqual(sent("k-agent", "agent_hello"), 1)
+            self.assertEqual(sent("k-agent", "browser_remote_debugging"), 1)
+            # The page binds again after every reload, and the server may replace the key: nothing is sent twice.
+            for again in (("enr-1", "k-agent"), ("enr-1",), ("enr-1", "k-new")):
+                ag.bind(*again)
+                for _ in range(A.CONFIRM_SCANS + 1):
+                    ag.tick(scan())
+            self.assertEqual(sent("k-new", "agent_hello") + sent("k-new", "browser_remote_debugging"), 0)
+            self.assertGreater(sent("k-new", "agent_heartbeat"), 0)
+            self.assertEqual(sent("k-agent", "agent_hello"), 1)
+            self.assertEqual(sent("k-agent", "browser_remote_debugging"), 1)
+            self.assertEqual(sent("k-agent", "browser_remote_debugging_cleared"), 0)
         finally:
             srv.shutdown()

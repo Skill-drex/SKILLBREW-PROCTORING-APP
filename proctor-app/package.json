@@ -1,0 +1,23 @@
+{
+  "name": "skillbrew-proctor-app",
+  "productName": "SkillBrew Proctor",
+  "version": "1.0.0",
+  "description": "SkillBrew proctored assessments: the test window, lockdown, calibration and system checks in one desktop app.",
+  "author": "SkillBrew",
+  "homepage": "https://skillbrew.ai",
+  "private": true,
+  "type": "module",
+  "main": "src/main/main.mjs",
+  "scripts": {
+    "build:preload": "node scripts/build-preload.mjs",
+    "package": "node scripts/package.mjs",
+    "start": "npm run build:preload && electron .",
+    "test": "npm run build:preload && node --test --import ./tests/setup.mjs tests/*.test.mjs tests/engine/*.test.mjs",
+    "install:local": "rm -rf /tmp/sb-local && node scripts/package.mjs --local --dir --out /tmp/sb-local && ditto \"/tmp/sb-local/mac-arm64/SkillBrew Proctor Local.app\" \"$HOME/Applications/SkillBrew Proctor Local.app\" && echo installed",
+    "build:page": "node scripts/build-page.mjs ../../skillbrew-developer/public/proctor-page.js"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  }
+}

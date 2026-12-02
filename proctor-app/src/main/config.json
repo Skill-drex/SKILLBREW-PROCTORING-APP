@@ -1,0 +1,20 @@
+{
+  "sites": [
+    {
+      "id": "ai",
+      "domains": ["skillbrew.ai"],
+      "appUrl": "https://app.skillbrew.ai",
+      "apiUrl": "https://skillbrew.ai/api/",
+      "ingestUrl": "https://skillbrew.ai/api/v1/cheating-detector/proctor/ingest/",
+      "uninstallUrl": "https://skillbrew.ai/proctoring/sitting-complete"
+    },
+    {
+      "id": "io",
+      "domains": ["skillbrew.io"],
+      "appUrl": "https://app.skillbrew.io",
+      "apiUrl": "https://skillbrew.io/api/",
+      "ingestUrl": "https://skillbrew.io/api/v1/cheating-detector/proctor/ingest/",
+      "uninstallUrl": "https://skillbrew.io/proctoring/sitting-complete"
+    }
+  ]
+}

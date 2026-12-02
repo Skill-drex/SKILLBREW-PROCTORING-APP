@@ -25,7 +25,7 @@ itself into a per-user folder (no admin password), starts, and says it can go ba
 
 | OS | Asset | What the candidate sees and does |
 |---|---|---|
-| macOS 11+ | `SkillBrewProctor-macos-arm64.zip` (Apple silicon) or `SkillBrewProctor-macos-x64.zip` (Intel); the extension picks the one for the Mac's processor. Safari / Chrome unzip it to `SkillBrewProctor.app` in Downloads | Double-click `SkillBrewProctor.app`. macOS says **"SkillBrewProctor" cannot be opened** / **Apple could not verify "SkillBrewProctor" is free of malware**: click **Done** (or **Cancel**), open **System Settings -> Privacy & Security**, scroll to Security, click **Open Anyway** next to the SkillBrewProctor message, confirm with **Open Anyway** and your login password / Touch ID. On macOS 14 and older, **right-click (Control-click) the app -> Open -> Open** works too. Then a dialog says it is installed and running. macOS also shows a **"Background Items Added"** notification for the login item. |
+| macOS 11+ | `SkillBrewProctor-macos-arm64.pkg` (Apple silicon) or `SkillBrewProctor-macos-x64.pkg` (Intel); the extension picks the one for the Mac's processor | Press **Open installer** on the extension's install page (or open the .pkg from the Chrome download bubble). While the .pkg is unsigned, macOS says it **cannot be opened** / **Apple could not verify** it: click **Done**, open **System Settings -> Privacy & Security**, click **Open Anyway** and confirm. In Installer click **Continue**, then **Install**. No admin password is needed (it installs for this user only). The app starts by itself; macOS shows a **"Background Items Added"** notification for the login item. The bare `.zip` (double-click `SkillBrewProctor.app`, same Open Anyway step) is still published for older extension builds. |
 | Windows 10/11 x64 | `SkillBrewProctor-windows-x64.exe` | Double-click it. SmartScreen says **"Windows protected your PC"**: click **More info**, then **Run anyway**. (Chrome / Edge may first say the file "isn't commonly downloaded": choose **Keep** / **Keep anyway**.) A message box says it is installed and running. |
 | Linux x86_64 | `SkillBrewProctor-linux-x86_64` | `chmod +x ~/Downloads/SkillBrewProctor-linux-x86_64 && ~/Downloads/SkillBrewProctor-linux-x86_64` (or the one-liner `f=$(mktemp) && curl -fsSL -o "$f" https://github.com/<owner>/<repo>/releases/latest/download/SkillBrewProctor-linux-x86_64 && chmod +x "$f" && "$f"`). It confirms with zenity / notify-send when available, else on the terminal. |
 
@@ -130,13 +130,20 @@ liveness, self-uninstall trigger), `control_server.py` (local API), `focus_guard
 `packaging/dist/release/` the asset(s) for the build OS: on macOS an ad-hoc-signed `SkillBrewProctor.app` (`LSUIElement`
 so no Dock icon) zipped as `SkillBrewProctor-macos-arm64.zip` (Apple silicon) and/or `SkillBrewProctor-macos-x64.zip`
 (Intel); `SkillBrewProctor-windows-x64.exe` (onefile, no console window); or `SkillBrewProctor-linux-x86_64` (onefile);
-plus `SHA256SUMS.txt`, then runs the result with `--version` only. The macOS arch is `--target-arch arm64|x86_64|universal2`,
+plus `SHA256SUMS.txt`, then runs the result with `--version` only. On macOS it also wraps the app in a per-user
+installer package, `SkillBrewProctor-macos-arm64.pkg` / `-macos-x64.pkg` (`packaging/macpkg.py`). This is what the extension downloads
+and opens. Only the CurrentUserHomeDirectory domain is enabled and PackageInfo is set to `auth="none"`, so there is no
+admin password. The payload is a staging copy in `~/Library/Caches/ai.skillbrew.proctor.installer/` (not relocatable);
+`postinstall` runs it with `--install` (the normal `installer.py` path: copy to Application Support, `install.json`,
+LaunchAgent, start) and then deletes the staging copy. Files written by Installer are not quarantined, so only the
+unsigned `.pkg` needs "Open Anyway". Set `MAC_INSTALLER_IDENTITY` to sign it with `productbuild --sign`. The zips are
+still published for extension builds from before the .pkg. The macOS arch is `--target-arch arm64|x86_64|universal2`,
 else universal2 when the building Python is universal2, else the build machine's arch; a universal2 build runs on both
 and is written under both macOS names, a thin build only under its own (the arch is checked with `lipo`).
 `python packaging/build.py --sums DIR` rewrites the checksum file over the assets in `DIR`.
 
-The extension chooses the macOS zip from `chrome.runtime.getPlatformInfo().arch`: `"arm"` (or `"arm64"`) ->
-`-macos-arm64.zip`, `"x86-64"` -> `-macos-x64.zip` (also right for an Intel Chrome under Rosetta).
+The extension chooses the macOS .pkg from `chrome.runtime.getPlatformInfo().arch`: `"arm"` (or `"arm64"`) ->
+`-macos-arm64.pkg`, `"x86-64"` -> `-macos-x64.pkg` (also right for an Intel Chrome under Rosetta).
 
 `.github/workflows/release-agent.yml` builds on a pushed tag `agent-v<version>` (must equal `version.py`) or by hand:
 macOS arm64 (`macos-latest`), macOS x64 (an Intel runner, `macos-15-intel`), Windows and Linux; it creates / updates that

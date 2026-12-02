@@ -7,6 +7,7 @@ POST /uninstall     allowed Origin; no key: the agent decides (managed install A
 POST /session       bind to a sitting: {"session_id", "key"}
 POST /guard         {"enabled": bool, "marker"?}      requires the sitting key
 POST /guard/pull    bring the test browser forward      requires the sitting key
+POST /tabs          embedded only (browser_tabs.py): list the test browser's tabs, close one, bring the test tab back
 POST /browser       {"action": "check"|"close", "marker"?}; "close" requires a bound sitting and its key
 
 Who may call:
@@ -27,7 +28,12 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler
 
-from focus_guard import page_marker
+import browser_tabs
+import focus_guard
+import probes
+from focus_guard import SWEEP_BROWSERS, page_marker
+from ingest_client import check_ingest_url
+from sitting import keys_equal
 
 HOST_RE = re.compile(r"^(localhost|127\.0\.0\.1)(:\d{1,5})?$", re.I)  # DNS-rebinding guard: only loopback names address this server
 KEY_HEADER = "X-SB-Client-Key"
@@ -68,9 +74,17 @@ def extension_ids(environ=None) -> list[str]:
     return sorted({i for i in [*EXTENSION_IDS, *extra] if EXTENSION_ID_RE.fullmatch(i)})
 
 
-def make_handler(agent, precheck, origins=None):
+APP_SECRET_HEADER = "X-SB-App-Secret"
+APP_SECRET_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+
+
+def make_handler(agent, precheck, origins=None, app_secret=None):
     """`agent` is the Agent; `precheck(origin, close, marker)` runs the browser pre-check. /health and /uninstall use
     agent.health(), agent.uninstall_decision() -> (ok, reason, record) and agent.schedule_uninstall(record, reason)."""
+    # app_secret: embedded in the desktop app. Every request, reads included, must carry it (the app made it and passed it
+    # on stdin). It replaces the Origin and sitting-key checks; no web page gets CORS access to this server.
+    if app_secret is not None:
+        origins = frozenset()
     origins = allowed_origins() if origins is None else frozenset(origins)
 
     class Handler(BaseHTTPRequestHandler):
@@ -79,7 +93,15 @@ def make_handler(agent, precheck, origins=None):
         def log_message(self, *a):  # quiet
             pass
 
+        def _secret_ok(self) -> bool:
+            if app_secret is None or keys_equal(app_secret, self.headers.get(APP_SECRET_HEADER)):
+                return True
+            self._json(401, {"ok": False, "error": "not allowed"})
+            return False
+
         def _origin_ok(self) -> bool:
+            if app_secret is not None:
+                return True
             return self.headers.get("Origin", "") in origins
 
         def _cors(self):
@@ -115,6 +137,8 @@ def make_handler(agent, precheck, origins=None):
 
         def _need_key(self) -> bool:
             """The request carries the bound sitting's key. Sends 401 / 409 and returns False otherwise."""
+            if app_secret is not None:
+                return True
             if not agent.session_id or not agent.source_key:
                 self._json(409, {"ok": False, "error": "bind a session with its key first"})
                 return False
@@ -129,7 +153,7 @@ def make_handler(agent, precheck, origins=None):
             self.end_headers()
 
         def do_GET(self):
-            if not self._host_ok():
+            if not self._host_ok() or not self._secret_ok():
                 return
             route = self.path.split("?")[0]
             if route == "/status":
@@ -140,9 +164,10 @@ def make_handler(agent, precheck, origins=None):
             return self._json(404, {"ok": False, "error": "not found"})
 
         def do_POST(self):
-            if self.path not in ("/session", "/guard", "/guard/pull", "/browser", "/uninstall"):
+            # /tabs only exists for the app that started this agent.
+            if self.path not in ("/session", "/guard", "/guard/pull", "/browser", "/uninstall", *(("/tabs",) if app_secret is not None else ())):
                 return self._json(404, {"ok": False, "error": "not found"})
-            if not self._host_ok():
+            if not self._host_ok() or not self._secret_ok():
                 return
             if not self._origin_ok():
                 return self._json(403, {"ok": False, "error": "origin not allowed"})
@@ -153,7 +178,12 @@ def make_handler(agent, precheck, origins=None):
                 return self._json(400, {"ok": False, "error": "invalid JSON"})
             if not isinstance(body, dict):
                 return self._json(400, {"ok": False, "error": "body must be a JSON object"})
-            origin = self.headers["Origin"]
+            origin = self.headers.get("Origin")
+            if app_secret is not None and (self.path in ("/browser", "/tabs") or (self.path == "/guard" and body.get("enabled"))):
+                # The app names the test page's site: it decides which browser window is kept, so nothing runs without it.
+                origin = body.get("origin")
+                if not isinstance(origin, str) or not ORIGIN_SHAPE.fullmatch(origin):
+                    return self._json(400, {"ok": False, "error": "origin must be the test page's site"})
             if self.path == "/uninstall":
                 # No key: anyone allowed to ask may ask, the agent decides from its install record and a fresh ingest check.
                 ok, reason, rec = agent.uninstall_decision()
@@ -166,11 +196,24 @@ def make_handler(agent, precheck, origins=None):
                     pass
                 agent.schedule_uninstall(rec, reason)
                 return None
+            if self.path == "/tabs":
+                marker = page_marker(body)
+                if not marker:
+                    return self._json(400, {"ok": False, "error": "marker must be the test page's"})
+                browser = agent.test_browser or agent.guard.browser or "Google Chrome"
+                path = agent.guard.path_of(browser)
+                if path is None and probes.SYSTEM == "Darwin":
+                    copy = focus_guard.find_copy(browser, marker, front=focus_guard.frontmost_copy())
+                    path = copy and copy["path"]
+                return self._json(200, browser_tabs.list_tabs(browser, marker, path) if body.get("action") == "list"
+                                  else browser_tabs.act(browser, origin, body, path))
             if self.path == "/browser":
                 close = body.get("action") == "close"
                 if close and not self._need_key():
                     return None
                 result = precheck(origin, close=close, marker=page_marker(body))
+                if result.get("browser") in SWEEP_BROWSERS and result.get("status") in ("clean", "dirty"):
+                    agent.test_browser = result["browser"]  # it has the test window
                 if close:
                     agent.event("browser_precheck_closed", {"status": result.get("status")})
                 return self._json(200, result)
@@ -188,9 +231,15 @@ def make_handler(agent, precheck, origins=None):
             if not agent.sitting.valid(sid, key):
                 return self._json(400, {"ok": False, "error": "session_id must match ^[\\w-]{1,64}$ and key (optional) ^[A-Za-z0-9._~+/=-]{1,128}$"})
             same = sid == agent.session_id and (key is None or agent.sitting.key_ok(key))
-            if not same and not agent.sitting.binding_stale() and not agent.sitting.key_ok(self._key()):
+            if app_secret is None and not same and not agent.sitting.binding_stale() and not agent.sitting.key_ok(self._key()):
                 return self._json(409, {"ok": False, "error": f"bound to a live sitting: send its key in {KEY_HEADER} to replace the binding"})
-            agent.bind(sid, key)
+            if app_secret is None:
+                agent.bind(sid, key)
+            else:
+                ingest_url = body.get("ingest_url")
+                if not isinstance(ingest_url, str) or check_ingest_url(ingest_url):
+                    return self._json(400, {"ok": False, "error": "ingest_url must be the https:// server of this sitting"})
+                agent.bind(sid, key, ingest_url)
             threading.Thread(target=agent.tick, daemon=True).start()
             return self._json(200, agent.status())
 

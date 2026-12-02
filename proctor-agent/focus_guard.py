@@ -11,6 +11,7 @@ import logging
 import re
 import threading
 import time
+from functools import partial
 from urllib.parse import urlsplit
 
 import browser_hygiene
@@ -45,8 +46,60 @@ def frontmost_app() -> str | None:
     return m.group(1) if m else None
 
 
-def activate_app(name: str) -> bool:
-    _, err = probes.run(["open", "-a", name], timeout=3)
+def frontmost_copy() -> dict | None:
+    """{name, pid, path} of the app in front. Two copies of a browser can have the same name."""
+    if probes.SYSTEM != "Darwin":
+        return None
+    asn, _ = probes.run(["lsappinfo", "front"], timeout=2)
+    if not asn.strip():
+        return None
+    out, _ = probes.run(["lsappinfo", "info", "-only", "name,bundlepath,pid", asn.strip()], timeout=2)
+    name, path, pid = (re.search(p, out) for p in (r'"LSDisplayName"="([^"]*)"', r'"LSBundlePath"="([^"]*)"', r'"pid"=(\d+)'))
+    return {"name": name.group(1), "pid": int(pid.group(1)), "path": path.group(1)} if name and path and pid else None
+
+
+def running_copies(name: str) -> list[dict]:
+    """The main process of every running copy of this app (macOS)."""
+    out, err = probes.run(["ps", "-axo", "pid=,comm="], timeout=3)
+    found = re.findall(rf"^\s*(\d+)\s+(/.*\.app)/Contents/MacOS/{re.escape(name)}\s*$", out, re.M) if not err else []
+    return [{"name": name, "pid": int(pid), "path": path} for pid, path in found]
+
+
+def find_copy(name: str, marker: str | None = None, known: dict | None = None, front: dict | None = None) -> dict | None:
+    """Which running copy has the test: the only one, else the one with the test tab, else the one known before, else
+    the one in front. None: cannot tell."""
+    copies = running_copies(name)
+    if len(copies) <= 1:
+        return copies[0] if copies else None
+    paths = {c["path"] for c in copies}
+    if marker and len(paths) > 1:
+        import browser_tabs  # it imports this module
+        with_test = [p for p in sorted(paths) if any(t["test"] for w in browser_tabs.list_tabs(name, marker, path=p).get("windows", []) for t in w["tabs"])]
+        if len(with_test) == 1:
+            copies = [c for c in copies if c["path"] == with_test[0]]
+    if len(copies) == 1:
+        return copies[0]
+    return next((c for c in (known, front) if c in copies), None)
+
+
+def script_target(name: str, path: str | None) -> tuple[str | None, str | None]:
+    """-> (what AppleScript's `application "..."` gets, error). By name, macOS picks any of several copies."""
+    if path is None:
+        return (None, "several_copies") if len({c["path"] for c in running_copies(name)}) > 1 else (name, None)
+    ok = path.startswith("/") and path.endswith(".app") and path.isprintable() and not set('"\\') & set(path)
+    return (path, None) if ok else (None, "bad path")
+
+
+def activate_app(name: str, copy: dict | None = None) -> bool:
+    """Brings a running copy forward. `open` would start a browser that is not running (seen live: another copy of it),
+    so it only gets the path of one that is."""
+    copies = running_copies(name)
+    if copy is not None:
+        copies = [c for c in copies if c == copy]
+    paths = {c["path"] for c in copies}
+    if len(paths) != 1:
+        return False
+    _, err = probes.run(["open", "-a", paths.pop()], timeout=3)
     return err is None
 
 
@@ -54,7 +107,7 @@ def activate_app(name: str) -> bool:
 SWEEP_BROWSERS = {"Google Chrome", "Google Chrome Beta", "Google Chrome Canary", "Chromium", "Brave Browser", "Microsoft Edge"}
 SWEEP_INTERVAL_S = 2.0
 # Closes every window but the test window and every tab of the test window that is not on the test origin or a
-# SkillBrew page (https://skillbrew.ai, https://*.skillbrew.ai). Unlike
+# SkillBrew page (https://skillbrew.ai, https://skillbrew.io and their subdomains). Unlike
 # the extension (which only sees its own Chrome profile), Chrome's AppleScript sees the windows of every open profile
 # and incognito, so a ChatGPT window left open in another profile is closed too. The test window is the first window,
 # front to back, whose active tab is on the test origin, else the first with any tab on it. Never launches the browser. A second argument "check" only
@@ -81,7 +134,7 @@ end hostOf
 on allowedTab(u, o)
   if u is o or u starts with (o & "/") then return true
   set h to my hostOf(u)
-  return h is "skillbrew.ai" or h ends with ".skillbrew.ai"
+  return h is "skillbrew.ai" or h ends with ".skillbrew.ai" or h is "skillbrew.io" or h ends with ".skillbrew.io"
 end allowedTab
 
 on run argv
@@ -144,13 +197,16 @@ def _host_label(url: str) -> str:
     return parts.hostname or parts.netloc or parts.scheme or url[:40]
 
 
-def sweep_browser(app: str, origin: str, dry: bool = False) -> dict:
+def sweep_browser(app: str, origin: str, dry: bool = False, path: str | None = None) -> dict:
     """Close the browser's other windows (all profiles) and the test window's off-origin tabs; with dry=True only
     count them. macOS only; the first run asks the user once to let the agent control the browser (Automation), no
     Accessibility permission needed."""
     if probes.SYSTEM != "Darwin" or app not in SWEEP_BROWSERS:
         return {"ok": False, "error": "unsupported"}
-    out, err = probes.run(["osascript", "-e", SWEEP_SCRIPT % {"app": app}, origin, *(["check"] if dry else [])], timeout=8 if dry else 30)
+    target, err = script_target(app, path)
+    if err:
+        return {"ok": False, "error": err}
+    out, err = probes.run(["osascript", "-e", SWEEP_SCRIPT % {"app": target}, origin, *(["check"] if dry else [])], timeout=8 if dry else 30)
     if err:
         # -1743: the user declined (or has not yet answered) "allow the agent to control <browser>".
         return {"ok": False, "error": "not_authorized" if "-1743" in err else err[:120]}
@@ -173,7 +229,10 @@ def browser_precheck(origin: str, close: bool, marker: str | None = None, front=
     if probes.SYSTEM == "Darwin" and app and browser_hygiene.browser_of(app) and app not in SWEEP_BROWSERS:
         return {"ok": True, "status": "unsupported_browser", "browser": app}
     browser = app if app in SWEEP_BROWSERS else "Google Chrome"
-    sweep = sweep or (lambda b, o, dry=False: browser_hygiene.sweep(b, o, marker, dry, mac_sweep=sweep_browser))
+    if sweep is None:
+        copy = find_copy(browser, marker, front=frontmost_copy()) if probes.SYSTEM == "Darwin" else None
+        mac_sweep = partial(sweep_browser, path=copy and copy["path"])
+        sweep = lambda b, o, dry=False: browser_hygiene.sweep(b, o, marker, dry, mac_sweep=mac_sweep)  # noqa: E731
     if close:
         sweep(browser, origin)
     r = sweep(browser, origin, dry=True)
@@ -202,10 +261,15 @@ class FocusGuard:
     one in front when the test page enables the guard (the page is in that browser). It switches itself off when the
     page stops checking in and the server no longer sees the page's heartbeat, so a crashed tab can never trap the user."""
 
-    def __init__(self, agent, front=frontmost_app, activate=activate_app, clock=time.monotonic, sweep=None):
+    def __init__(self, agent, front=frontmost_app, activate=activate_app, clock=time.monotonic, sweep=None, embedded=False):
+        # Embedded in the desktop app: the app runs in the background, the test runs in the candidate's browser.
+        self.embedded = embedded
+        self._others_seen = False
         self.agent, self.front, self.activate, self.clock = agent, front, activate, clock
         # Closing other windows / browsers runs on every OS; bringing the browser back to the front is macOS only.
-        self.sweep_fn = sweep or (lambda b, o: browser_hygiene.sweep(b, o, self.marker, mac_sweep=sweep_browser))
+        self.sweep_fn = sweep or (lambda b, o, dry=False: browser_hygiene.sweep(b, o, self.marker, dry, mac_sweep=partial(sweep_browser, path=self.path_of(b))))
+        self.copy_in_front = frontmost_copy if front is frontmost_app else (lambda: None)
+        self.copy: dict | None = None  # the test browser's process: {name, pid, path}
         self.enabled = False
         self.focus = False
         self.browser: str | None = None
@@ -221,12 +285,28 @@ class FocusGuard:
         self._last_event: dict[str, float] = {}
         self._lock = threading.Lock()
 
+    def path_of(self, browser: str | None) -> str | None:
+        return self.copy["path"] if self.copy and self.copy["name"] == browser else None
+
+    def bring_back(self):
+        if self.copy:
+            self.activate(self.browser, self.copy)
+        else:
+            self.activate(self.browser)
+        self.returns += 1
+
     def supported(self) -> bool:
         return probes.SYSTEM == "Darwin"
 
     def enable(self, browser: str | None = None, origin: str | None = None, marker: str | None = None) -> dict:
         with self._lock:
-            self.browser = browser or self.front() or "Google Chrome"
+            front = browser or self.front()
+            if self.embedded and not (front and browser_hygiene.browser_of(front)):
+                front = None  # the app's own window may be in front: it is not the test browser
+            self.browser = front or "Google Chrome"
+            in_front = self.copy_in_front()
+            if in_front or self.copy:
+                self.copy = find_copy(self.browser, marker, known=self.copy, front=in_front)
             self.origin = origin
             self.marker = marker
             self.enabled = True
@@ -249,7 +329,19 @@ class FocusGuard:
         # A declined permission is retried every sweep (osascript fails fast and macOS does not ask again): the server
         # holds the sitting meanwhile, and once the candidate allows it in System Settings the sweep succeeds and the
         # hold lifts.
-        r = self.sweep_fn(self.browser, self.origin)
+        if self.embedded and not at_start:
+            # The app sees a new tab or window within a second, closes it and counts it (browser_tabs). Closed here first,
+            # it would not count. This is the fallback: only what is still there at the next sweep is closed.
+            r = self.sweep_fn(self.browser, self.origin, dry=True)
+            found = bool(r.get("ok") and (r.get("windows") or r.get("tabs") or r.get("other_browsers")))
+            again, self._others_seen = found and self._others_seen, found
+            if again:
+                self._others_seen = False
+                r = self.sweep_fn(self.browser, self.origin)
+            elif found:
+                r = {"ok": True}
+        else:
+            r = self.sweep_fn(self.browser, self.origin)
         status = "ok" if r.get("ok") else r.get("error", "error")
         if status != "ok" and status != self.sweep_status:
             self.agent.event("browser_sweep_failed", {"browser": self.browser, "error": status,
@@ -283,8 +375,7 @@ class FocusGuard:
         if not self.enabled or not self.focus or not self.browser or self.recovering():
             return False
         self.last_ping = self.clock()
-        self.activate(self.browser)
-        self.returns += 1
+        self.bring_back()
         return True
 
     def recovering(self) -> bool:
@@ -321,12 +412,15 @@ class FocusGuard:
             self._recovered_at = self.clock()
             self.agent.event("focus_guard_resumed", {"flagged": False, "severity": "info"})
         app = self.front()
-        if not app or app == self.browser or app in GUARD_SYSTEM_APPS:
+        if not app or app in GUARD_SYSTEM_APPS:
             return
+        if app == self.browser:
+            other = self.copy and self.copy_in_front()
+            if not other or other["name"] != app or other["pid"] == self.copy["pid"]:
+                return  # the test browser, not another copy with the same name
         if app in RECOVERY_APPS and self.clock() - self._recovered_at < RECOVERY_GRACE_S:
             return  # the candidate is closing the settings window they just used to grant the permission
-        self.activate(self.browser)
-        self.returns += 1
+        self.bring_back()
         now = self.clock()
         if now - self._last_event.get(app, -1e9) >= GUARD_EVENT_MIN_GAP_S:
             self._last_event[app] = now
