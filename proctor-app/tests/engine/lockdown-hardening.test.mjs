@@ -12,7 +12,7 @@ const ORIGIN = "http://localhost:8787";
 const SENDER = { origin: ORIGIN, url: `${ORIGIN}/test`, tab: { id: 7, windowId: 1, url: `${ORIGIN}/test` } };
 const TOP = { tab: { id: 7 }, frameId: 0 };
 
-function rig({ windowState = () => "fullscreen", base = ORIGIN, policy = {} } = {}) {
+function rig({ windowState = () => "fullscreen", base = ORIGIN, policy = {}, verify = null, beginRecording = async () => {} } = {}) {
   let clock = 5_000_000;
   let nextId = 0;
   const timers = new Map();
@@ -49,13 +49,14 @@ function rig({ windowState = () => "fullscreen", base = ORIGIN, policy = {} } = 
     fetchFn: async (url, init) => {
       calls.push(["fetch", url, init]);
       const p = new URL(url).pathname;
-      const body = p === "/lockdown/verify" ? { ok: true, session_id: "s-1", state: "active", allowed_origin: ORIGIN, client_key: "CK", policy: { refocus_on_blur: true, ...policy } } : { ok: true, state: "active", strikes: 0, action: "none" };
+      const standard = { ok: true, session_id: "s-1", state: "active", allowed_origin: ORIGIN, client_key: "CK", policy: { refocus_on_blur: true, ...policy } };
+      const body = p === "/lockdown/verify" ? (verify ? verify(JSON.parse(init.body), standard) : standard) : { ok: true, state: "active", strikes: 0, action: "none" };
       return { ok: true, status: 200, json: async () => body };
     },
     load: async () => null,
     save: async () => {},
     getBaseUrl: async () => base,
-    beginRecording: async () => {},
+    beginRecording,
     now: () => clock,
     timers: { set: (fn, ms) => (timers.set(++nextId, { fn, ms }), nextId), clear: (id) => timers.delete(id) },
   });
@@ -253,4 +254,56 @@ test("finding 7: lockdown uses the shared shortcut combo check (lib/shortcuts.js
   assert.equal((await ctx.ld.onPageSignal("shortcut_blocked", { combo: "Cmd+Shift+c", source: "key" }, TOP)).ok, true);
   assert.equal((await ctx.ld.onPageSignal("shortcut_blocked", { combo: "<script>", source: "key" }, TOP)).ok, false);
   assert.equal(globalThis.SBShortcuts.isSafeCombo("Cmd+Shift+c"), true);
+});
+
+test("a start that fails after the server issued the client key keeps it: the retry is not refused as another client (seen live)", async () => {
+  // The server issues the key on the first verify only and refuses a later verify without it.
+  let verifies = 0;
+  const verify = (body, standard) => {
+    verifies += 1;
+    if (verifies === 1) return { ...standard, allowed_origin: "http://127.0.0.1:8000" }; // the check after verify fails
+    if (body.client_key !== "CK") return { ok: false, error: "This sitting is bound to another client." };
+    const { client_key, ...rest } = standard; // a repeat verify gets no new key
+    return rest;
+  };
+  const ctx = rig({ verify });
+  assert.deepEqual(await ctx.ld.start({ token: "tok", sender: SENDER }), { ok: false, error: "token not valid for this page" });
+  const retry = await ctx.ld.start({ token: "tok", sender: SENDER });
+  assert.equal(retry.ok, true, JSON.stringify(retry));
+  ctx.calls.length = 0;
+  await ctx.ld.heartbeat();
+  const hb = ctx.calls.find((c) => c[0] === "fetch" && c[1].endsWith("/lockdown/heartbeat"));
+  assert.equal(hb[2].headers["X-SB-Client-Key"], "CK", "the kept key authenticates the sitting");
+});
+
+test("the kept key belongs to its token only: another token's start never sends it", async () => {
+  const sent = [];
+  let first = true;
+  const verify = (body, standard) => {
+    sent.push(body.client_key ?? null);
+    if (first) {
+      first = false;
+      return { ...standard, allowed_origin: "http://127.0.0.1:8000" };
+    }
+    return standard;
+  };
+  const ctx = rig({ verify });
+  await ctx.ld.start({ token: "tok-a", sender: SENDER });
+  assert.equal((await ctx.ld.start({ token: "tok-b", sender: SENDER })).ok, true);
+  assert.deepEqual(sent, [null, null]);
+});
+
+test("recording failing after verify also keeps the key for the retry", async () => {
+  let fail = true;
+  const keys = [];
+  const verify = (body, standard) => {
+    keys.push(body.client_key ?? null);
+    if (keys.length === 1) return standard;
+    const { client_key, ...rest } = standard;
+    return body.client_key === "CK" ? rest : { ok: false, error: "This sitting is bound to another client." };
+  };
+  const ctx = rig({ verify, beginRecording: async () => { if (fail) { fail = false; throw new Error("camera busy"); } } });
+  await assert.rejects(ctx.ld.start({ token: "tok", sender: SENDER }), /camera busy/);
+  assert.equal((await ctx.ld.start({ token: "tok", sender: SENDER })).ok, true);
+  assert.deepEqual(keys, [null, "CK"]);
 });

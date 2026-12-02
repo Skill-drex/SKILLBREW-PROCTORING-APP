@@ -15,6 +15,9 @@ export function createSession(ctx) {
   const { chrome } = ctx;
   const O = globalThis.SBOrigins;
   let starting = null; // in-flight start(): a second start must not overwrite its token and key
+  // The client key the server issued to a start that then failed here (a check after verify, recording): the server
+  // binds the sitting to it on the first verify, so a retry with the same token must send it, or it is refused forever.
+  let issued = null; // { token, client_key }
   let beating = false;
 
   async function unlock(reason) {
@@ -75,20 +78,24 @@ export function createSession(ctx) {
     // The base is pinned for the whole sitting (strikes, heartbeats, the client key go there): never a host the build
     // does not trust, whatever Options says.
     if (!O.isAllowedIngestUrl(base)) return { ok: false, error: "ingest server not allowed in this build" };
-    ctx.ls = { ...freshLockdown(), base, token };
-    const verified = await post("verify", { token });
+    const kept = issued?.token === token ? issued.client_key : null;
+    ctx.ls = { ...freshLockdown(), base, token, client_key: kept };
+    const verified = await post("verify", ctx.transport.withKey({ token }));
     if (!verified.ok) {
       ctx.ls = freshLockdown();
       return { ok: false, error: verified.body?.error || `verify failed (${verified.status})` };
     }
     const v = verified.body;
+    // The server issues the key once, on the first verify; a retry gets none back and keeps the one it sent.
+    const clientKey = typeof v.client_key === "string" ? v.client_key : kept;
+    if (clientKey) issued = { token, client_key: clientKey };
     if (!O.isSessionId(v.session_id) || (v.allowed_origin && v.allowed_origin !== origin) || FINAL.includes(v.state)) {
       ctx.ls = freshLockdown();
       return { ok: false, error: FINAL.includes(v.state) ? `session is ${v.state}` : "token not valid for this page" };
     }
     // The key is set before recording starts so the first batches (SESSION_START, snapshots) already carry it;
     // without it the server stores them as unauthenticated.
-    ctx.ls.client_key = typeof v.client_key === "string" ? v.client_key : null;
+    ctx.ls.client_key = clientKey;
     try {
       await ctx.beginRecording(v.session_id);
     } catch (err) {
