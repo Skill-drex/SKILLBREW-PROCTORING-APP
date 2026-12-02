@@ -15,7 +15,9 @@ const RESTART_MAX_MS = 30000;
 const STATUS_CACHE_MS = 2500;
 
 /** spawn(cmd, args, options); command() -> {cmd, args}; onSession(session): the agent was bound, for resume(). */
-export function createAgentProcess({ spawn, command, ingestUrl, fetchFn = (...a) => fetch(...a), log = () => {}, now = Date.now, onSession = () => {} }) {
+export function createAgentProcess({ spawn, command, ingestUrl, fetchFn = (...a) => fetch(...a), log = () => {}, now = Date.now, onSession = () => {}, siteHeaders = [] }) {
+  // Sites with extra headers (a named dev build only) reach the agent in its environment, never on its command line.
+  const childEnv = siteHeaders.length ? { ...process.env, SB_SITE_HEADERS: JSON.stringify(siteHeaders) } : undefined;
   let child = null;
   let port = null;
   let secret = null;
@@ -38,7 +40,7 @@ export function createAgentProcess({ spawn, command, ingestUrl, fetchFn = (...a)
         clearTimeout(timer);
         resolve(ok);
       };
-      const p = spawn(cmd, [...args, "--embedded", "--ingest", ingestUrl], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+      const p = spawn(cmd, [...args, "--embedded", "--ingest", ingestUrl], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...(childEnv && { env: childEnv }) });
       child = p;
       const timer = setTimeout(() => {
         log("agent did not become ready");

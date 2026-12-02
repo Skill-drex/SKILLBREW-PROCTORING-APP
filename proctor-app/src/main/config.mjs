@@ -35,6 +35,17 @@ export function siteOf({ sites, dev }, url) {
   return sites.find((s) => s.domains.some((d) => u.hostname === d || u.hostname.endsWith(`.${d}`))) ?? null;
 }
 
+/** Extra request headers for a URL of a site that has them (a named dev build only, e.g. a Cloudflare Access service
+ *  token for an internal environment), else {}. Never for a host outside that site. */
+export function siteHeaders(config, url) {
+  const headers = siteOf(config, url)?.extraHeaders;
+  return headers && typeof headers === "object" ? { ...headers } : {};
+}
+
+/** The sites' extra headers for the agent: [{domains, headers}], only the sites that have them. */
+export const agentSiteHeaders = ({ sites }) =>
+  sites.filter((s) => s.extraHeaders && Object.keys(s.extraHeaders).length).map((s) => ({ domains: s.domains, headers: s.extraHeaders }));
+
 const SECRET_RE = /^[A-Za-z0-9_-]{43,128}$/;
 
 /**

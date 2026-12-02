@@ -22,6 +22,8 @@ export function packageConfig(argv, env, read) {
   const name = arg("--name");
   if (file && !name) throw new Error("--config needs --name: a build for another environment must not look like the release");
   const config = { dev: false, ...read(file ?? "src/main/config.json") };
+  // Extra headers carry access tokens of internal environments: never in a release, which anyone can download.
+  if (!file && config.sites.some((s) => s.extraHeaders)) throw new Error("extraHeaders are only allowed in a named --config build, never in the release");
   const prod = globalThis.SBOrigins.forBuild(false);
   for (const site of config.sites) {
     for (const key of KEYS) {

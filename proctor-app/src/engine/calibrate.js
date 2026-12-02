@@ -184,21 +184,39 @@ function stopStream() {
 }
 
 // ---------- 3. face (MediaPipe, bundled in vendor/) ----------
+// The engine (11 MB wasm) and the face model (3.7 MB) take seconds to load and compile, so loading starts with the
+// page, in the background, while the candidate does the screen and camera steps. A failed preload is retried here.
+let landmarkerLoading = null;
+let faceLoopStarted = false;
+function prepareLandmarker() {
+  if (!landmarkerLoading) {
+    const fileset = {
+      wasmLoaderPath: chrome.runtime.getURL("vendor/mediapipe/wasm/vision_wasm_internal.js"),
+      wasmBinaryPath: chrome.runtime.getURL("vendor/mediapipe/wasm/vision_wasm_internal.wasm"),
+    };
+    const options = (delegate) => ({
+      baseOptions: { modelAssetPath: chrome.runtime.getURL("vendor/models/face_landmarker.task"), delegate },
+      runningMode: "VIDEO",
+      numFaces: 2, // two, so a second person is seen
+      outputFacialTransformationMatrixes: true,
+    });
+    landmarkerLoading = createWithFallback((o) => FaceLandmarker.createFromOptions(fileset, o), options).then(
+      (loaded) => (landmarker = loaded),
+      (err) => {
+        landmarkerLoading = null;
+        throw err;
+      },
+    );
+  }
+  return landmarkerLoading;
+}
+
 async function loadLandmarker() {
-  if (landmarker) return;
-  $("face-msg").textContent = "Loading face model...";
-  const fileset = {
-    wasmLoaderPath: chrome.runtime.getURL("vendor/mediapipe/wasm/vision_wasm_internal.js"),
-    wasmBinaryPath: chrome.runtime.getURL("vendor/mediapipe/wasm/vision_wasm_internal.wasm"),
-  };
-  const options = (delegate) => ({
-    baseOptions: { modelAssetPath: chrome.runtime.getURL("vendor/models/face_landmarker.task"), delegate },
-    runningMode: "VIDEO",
-    numFaces: 2, // two, so a second person is seen
-    outputFacialTransformationMatrixes: true,
-  });
-  landmarker = await createWithFallback((o) => FaceLandmarker.createFromOptions(fileset, o), options);
+  if (faceLoopStarted) return;
+  if (!landmarker) $("face-msg").textContent = "Loading face model...";
+  await prepareLandmarker();
   $("face-msg").textContent = "";
+  faceLoopStarted = true;
   requestAnimationFrame(loop);
 }
 
@@ -474,6 +492,7 @@ export function start() {
   } else {
     show("env");
     checkEnvironment();
+    prepareLandmarker().catch(() => {}); // the face step shows the error if it still fails there
   }
 }
 start();

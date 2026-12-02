@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createAgentProcess } from "./agent-process.mjs";
 import { createBrowserWatch } from "./browser-watch.mjs";
 import { createChromeHost } from "./chrome-host.mjs";
-import { LINK_SCHEME, UI_SCHEME, UI_URL, forbiddenSwitch, linkIn, parseLink, resolveConfig, siteOf as findSite } from "./config.mjs";
+import { LINK_SCHEME, UI_SCHEME, UI_URL, agentSiteHeaders, forbiddenSwitch, linkIn, parseLink, resolveConfig, siteHeaders, siteOf as findSite } from "./config.mjs";
 import { MAX_MS, MIN_MS, QUIET_MS, createFinisher, createUploadWatch } from "./finish.mjs";
 import { launcherPath, registerAppImage } from "./linux-link.mjs";
 import { createPageLink } from "./page-link.mjs";
@@ -77,6 +77,7 @@ const O = () => globalThis.SBOrigins;
 // ---------- the system checks ----------
 const agent = createAgentProcess({
   spawn,
+  siteHeaders: agentSiteHeaders(config),
   fetchFn: globalThis.fetch, // Node's own: straight to this computer, never through the system's proxy
   ingestUrl: DEFAULT_SITE.ingestUrl, // until a page binds a sitting; that names the server of its own site
   log,
@@ -351,7 +352,13 @@ async function start() {
   // The engine's own requests use the system's proxy and certificates, without the page's cookies. A redirect is an
   // error: a login page that answers 200 would otherwise count as "events saved", and the sitting's key would follow
   // the redirect to another host.
-  globalThis.fetch = (url, init) => net.fetch(url, { ...init, credentials: "omit", redirect: "error" });
+  // A named dev build may add headers for its own site only (an access token of an internal environment).
+  globalThis.fetch = (url, init) => {
+    const extra = siteHeaders(config, String(url?.url ?? url));
+    const headers = new Headers(init?.headers);
+    for (const [name, value] of Object.entries(extra)) headers.set(name, value);
+    return net.fetch(url, { ...init, headers, credentials: "omit", redirect: "error" });
+  };
   store = createStore();
   const serveUi = createUiHandler({ engineDir: path.join(ROOT, "src", "engine"), build });
   link = createLink(serveUi);

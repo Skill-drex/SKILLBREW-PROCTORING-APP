@@ -11,6 +11,7 @@ import datetime as dt
 import http.client
 import ipaddress
 import json
+import os
 import logging
 import threading
 import time
@@ -97,11 +98,33 @@ def unwrap(body):
     return body
 
 
+def site_headers(url: str, env=None) -> dict:
+    """Extra headers for a URL on a site that has them (SB_SITE_HEADERS from a named dev build of the app:
+    [{"domains": [...], "headers": {...}}]); {} for any other host or a bad value."""
+    raw = (os.environ if env is None else env).get("SB_SITE_HEADERS")
+    if not raw:
+        return {}
+    try:
+        sites = json.loads(raw)
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return {}
+    for site in sites if isinstance(sites, list) else []:
+        domains = site.get("domains") if isinstance(site, dict) else None
+        headers = site.get("headers") if isinstance(site, dict) else None
+        if not isinstance(domains, list) or not isinstance(headers, dict):
+            continue
+        if any(isinstance(d, str) and (host == d or host.endswith("." + d)) for d in domains):
+            return {str(k): str(v) for k, v in headers.items()}
+    return {}
+
+
 def fetch_sitting_status(ingest_url: str, sid: str, key: str | None = None) -> dict | None:
     """{state, final, ...} for a sitting, or None when it cannot be reached (or the transport is not acceptable)."""
     if check_ingest_url(ingest_url):
         return None
-    req = urllib.request.Request(status_url(ingest_url, sid), headers={KEY_HEADER: key} if key else {}, method="GET")
+    url = status_url(ingest_url, sid)
+    req = urllib.request.Request(url, headers={**site_headers(url), **({KEY_HEADER: key} if key else {})}, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
             body = unwrap(json.loads(r.read() or b"{}"))
@@ -167,7 +190,7 @@ class IngestClient:
         answers 200 as well, and the events would be gone."""
         body = json.dumps({"source": "agent", "session_id": sid, "instance_id": self.instance_id,
                            "sent_at": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"), "events": batch}).encode()
-        headers = {"Content-Type": "application/json"}
+        headers = {**site_headers(url), "Content-Type": "application/json"}
         if key:
             headers[KEY_HEADER] = key  # unkeyed batches are stored but never counted
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
