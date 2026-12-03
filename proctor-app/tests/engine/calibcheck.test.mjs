@@ -63,15 +63,20 @@ test("face reports the specific problem", () => {
   assert.match(labels({ faces: 1, framing: { reasons: ["dark"] } })[0], /dark/i);
 });
 
-test("gaze: accurate -> point mode; first failure retries; second failure -> zone mode", () => {
+test("gaze: accurate -> point mode; first failure retries; a rough second try -> zone mode", () => {
   assert.deepEqual(gazeOutcome({ errorPct: 8, qualityOk: true, failures: 0 }), { mode: "point", passed: true, retry: false });
   const first = gazeOutcome({ errorPct: 25, qualityOk: true, failures: 0 });
   assert.equal(first.retry, true);
   assert.equal(first.reason, "inaccurate");
-  const second = gazeOutcome({ errorPct: null, qualityOk: false, failures: 1 });
-  assert.equal(second.mode, "zones");
-  assert.equal(second.passed, true);
-  assert.equal(second.reason, "failed");
+  const rough = gazeOutcome({ errorPct: 30, qualityOk: true, failures: 1 });
+  assert.deepEqual([rough.mode, rough.passed, rough.retry], ["zones", true, false]);
+});
+
+test("gaze: eye tracking that never calibrated does not pass, it stops for the candidate to try again", () => {
+  const failed = gazeOutcome({ errorPct: null, qualityOk: false, failures: 1 });
+  assert.deepEqual([failed.mode, failed.passed, failed.retry, failed.reason], [null, false, false, "failed"]);
+  const tooFar = gazeOutcome({ errorPct: 55, qualityOk: true, failures: 1 });
+  assert.deepEqual([tooFar.passed, tooFar.retry], [false, false]);
 });
 
 test("second person during calibration is remembered after they leave", async () => {

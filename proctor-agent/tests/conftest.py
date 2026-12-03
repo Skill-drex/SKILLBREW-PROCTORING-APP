@@ -14,3 +14,12 @@ import install_state  # noqa: E402
 def _isolated_install_state(tmp_path, monkeypatch):
     monkeypatch.setattr(install_state, "state_dir", lambda: str(tmp_path / "proctor-state"))
     yield
+
+
+@pytest.fixture(autouse=True)
+def _fresh_front_app_cache():
+    """Each test starts without the front-app details another test's fake macOS left behind."""
+    import focus_guard
+
+    focus_guard._FRONT_CACHE.clear()
+    yield

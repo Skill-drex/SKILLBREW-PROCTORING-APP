@@ -30,7 +30,7 @@ class Mac:
         if cmd[0] == "ps":
             return ps(*self.copies), None
         if cmd[:2] == ["lsappinfo", "front"]:
-            return "ASN:1\n", None
+            return (f"ASN:0x0-0x{self.front[0]:x}:\n" if self.front else ""), None  # one ASN per running app, as on macOS
         if cmd[0] == "lsappinfo":
             pid, path = self.front
             name = path.rsplit("/", 1)[1][:-4]

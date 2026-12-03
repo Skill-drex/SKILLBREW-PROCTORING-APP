@@ -116,11 +116,17 @@ export function usableDots(points, minSamples, maxLost) {
  * Gaze outcome. errorPct: validation error in % of screen width (null when not measured).
  * point: errorPct <= thresholdPct. zones: calibration failed retries; zone-level tracking only (still allowed).
  */
+// Failed eye-calibration runs after which the candidate may continue without eye tracking (flagged in the report).
+export const GAZE_SKIP_AFTER_RUNS = 3;
+
 export function gazeOutcome({ errorPct, qualityOk, failures, thresholdPct = 15, failedPct = 40, maxFailures = 2 }) {
   if (qualityOk && Number.isFinite(errorPct) && errorPct <= thresholdPct) return { mode: "point", passed: true, retry: false };
   const failedHard = !qualityOk || !Number.isFinite(errorPct) || errorPct > failedPct;
-  if (failures + 1 < maxFailures) return { mode: null, passed: false, retry: true, reason: failedHard ? "failed" : "inaccurate" };
-  return { mode: "zones", passed: true, retry: false, reason: failedHard ? "failed" : "inaccurate" };
+  const reason = failedHard ? "failed" : "inaccurate";
+  if (failures + 1 < maxFailures) return { mode: null, passed: false, retry: true, reason };
+  // Rough but usable (zone accuracy) passes; eye tracking that never calibrated does not: the candidate tries again.
+  if (!failedHard) return { mode: "zones", passed: true, retry: false, reason };
+  return { mode: null, passed: false, retry: false, reason };
 }
 
 /** Creates the face detector on the GPU, or on the CPU when the GPU delegate cannot start. create(options) -> Promise. */

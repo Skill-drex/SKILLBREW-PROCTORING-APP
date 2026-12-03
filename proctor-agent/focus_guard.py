@@ -28,34 +28,60 @@ GUARD_SYSTEM_APPS = {"loginwindow", "SecurityAgent", "ScreenSaverEngine", "corea
 PERMISSION_RECOVERY_STATES = {"not_authorized"}
 RECOVERY_APPS = {"System Settings", "System Preferences"}
 RECOVERY_GRACE_S = 30.0  # after the permission is granted, System Settings may stay in front this long without a pull
+# The guard looks at the front app every GUARD_IDLE_SLICES * GUARD_INTERVAL_S (1 s) while all is well, and every
+# GUARD_INTERVAL_S for GUARD_FAST_FOR_S after the front app changes, the guard pulls the browser back or the page asks
+# it to: a candidate tabbing away is brought back as quickly as before, a quiet test costs a quarter of the work.
 GUARD_INTERVAL_S = 0.25
+GUARD_IDLE_SLICES = 4
+GUARD_FAST_FOR_S = 5.0
 GUARD_PING_TIMEOUT_S = 30.0  # no status poll from the test page for this long -> fall back to the server signal below
 GUARD_SERVER_GRACE_S = 20.0  # ...and only switch off if the server has not confirmed the sitting active this recently
 GUARD_EVENT_MIN_GAP_S = 2.0
 
 
-def frontmost_app() -> str | None:
-    """Name of the frontmost app (macOS, no permission needed). None when unknown or unsupported."""
+# lsappinfo ASN -> {name, pid, path} of the app it names. An ASN is never given to another app within a login session,
+# so an app's details are asked for once per launch and every later look at the front app is one `lsappinfo front`.
+_FRONT_CACHE: dict[str, dict] = {}
+_FRONT_CACHE_MAX = 64
+
+
+def front_info() -> dict | None:
+    """{name, pid, path} of the app in front (macOS, no permission needed; pid / path None when not known). None when
+    unknown or unsupported. One process per call once the app in front has been seen."""
     if probes.SYSTEM != "Darwin":
         return None
     asn, _ = probes.run(["lsappinfo", "front"], timeout=2)
-    if not asn.strip():
+    asn = asn.strip()
+    if not asn:
         return None
-    out, _ = probes.run(["lsappinfo", "info", "-only", "name", asn.strip()], timeout=2)
-    m = re.search(r'"LSDisplayName"="([^"]*)"', out)
-    return m.group(1) if m else None
+    hit = _FRONT_CACHE.get(asn)  # one read: another thread may clear the cache between a check and a read
+    if hit:
+        return dict(hit)
+    out, _ = probes.run(["lsappinfo", "info", "-only", "name,bundlepath,pid", asn], timeout=2)
+    name, path, pid = (re.search(p, out) for p in (r'"LSDisplayName"="([^"]*)"', r'"LSBundlePath"="([^"]*)"', r'"pid"=(\d+)'))
+    if not name:
+        return None
+    info = {"name": name.group(1), "pid": int(pid.group(1)) if pid else None, "path": path.group(1) if path else None}
+    if info["pid"] is not None:  # a complete answer (an app still launching may not have one yet)
+        if len(_FRONT_CACHE) >= _FRONT_CACHE_MAX:
+            _FRONT_CACHE.clear()
+        _FRONT_CACHE[asn] = dict(info)
+    return info
+
+
+def _as_copy(info: dict | None) -> dict | None:
+    return {"name": info["name"], "pid": info["pid"], "path": info["path"]} if info and info["pid"] is not None and info["path"] else None
+
+
+def frontmost_app() -> str | None:
+    """Name of the frontmost app (macOS, no permission needed). None when unknown or unsupported."""
+    info = front_info()
+    return info["name"] if info else None
 
 
 def frontmost_copy() -> dict | None:
     """{name, pid, path} of the app in front. Two copies of a browser can have the same name."""
-    if probes.SYSTEM != "Darwin":
-        return None
-    asn, _ = probes.run(["lsappinfo", "front"], timeout=2)
-    if not asn.strip():
-        return None
-    out, _ = probes.run(["lsappinfo", "info", "-only", "name,bundlepath,pid", asn.strip()], timeout=2)
-    name, path, pid = (re.search(p, out) for p in (r'"LSDisplayName"="([^"]*)"', r'"LSBundlePath"="([^"]*)"', r'"pid"=(\d+)'))
-    return {"name": name.group(1), "pid": int(pid.group(1)), "path": path.group(1)} if name and path and pid else None
+    return _as_copy(front_info())
 
 
 def running_copies(name: str) -> list[dict]:
@@ -106,6 +132,9 @@ def activate_app(name: str, copy: dict | None = None) -> bool:
 # Chromium browsers that share Chrome's AppleScript dictionary (windows / tabs / URL / close).
 SWEEP_BROWSERS = {"Google Chrome", "Google Chrome Beta", "Google Chrome Canary", "Chromium", "Brave Browser", "Microsoft Edge"}
 SWEEP_INTERVAL_S = 2.0
+# Embedded, the app already reads the test browser's windows and tabs several times a second (browser_tabs) and closes
+# what is new: this sweep is the fallback (and finds other browsers), so it runs less often.
+EMBEDDED_SWEEP_INTERVAL_S = 5.0
 # Closes every window but the test window and every tab of the test window that is not on the test origin or a
 # SkillBrew page (https://skillbrew.ai, https://skillbrew.io and their subdomains). Unlike
 # the extension (which only sees its own Chrome profile), Chrome's AppleScript sees the windows of every open profile
@@ -282,13 +311,25 @@ class FocusGuard:
         self._paused = False
         self._recovered_at = -1e9
         self.interval = GUARD_INTERVAL_S
+        self.idle_slices = GUARD_IDLE_SLICES
+        self.sweep_interval = EMBEDDED_SWEEP_INTERVAL_S if embedded else SWEEP_INTERVAL_S
+        self._fast_until = -1e9
+        self._last_front: str | None = None
         self._last_event: dict[str, float] = {}
         self._lock = threading.Lock()
 
     def path_of(self, browser: str | None) -> str | None:
         return self.copy["path"] if self.copy and self.copy["name"] == browser else None
 
+    def hurry(self):
+        """Look at the front app every GUARD_INTERVAL_S for the next GUARD_FAST_FOR_S."""
+        self._fast_until = self.clock() + GUARD_FAST_FOR_S
+
+    def fast(self) -> bool:
+        return self.enabled and self.focus and self.clock() < self._fast_until
+
     def bring_back(self):
+        self.hurry()
         if self.copy:
             self.activate(self.browser, self.copy)
         else:
@@ -315,6 +356,8 @@ class FocusGuard:
             self.returns = 0
             self.sweep_status = None
             self._paused = False
+            self._last_front = None
+            self.hurry()
         self.agent.sitting_active_at = self.clock()
         self.agent.event("focus_guard_on" if self.focus else "focus_guard_unsupported", {"browser": self.browser, "os": probes.SYSTEM})
         self.sweep(at_start=True)
@@ -375,7 +418,7 @@ class FocusGuard:
         if not self.enabled or not self.focus or not self.browser or self.recovering():
             return False
         self.last_ping = self.clock()
-        self.bring_back()
+        self.bring_back()  # also looks again sooner
         return True
 
     def recovering(self) -> bool:
@@ -398,7 +441,7 @@ class FocusGuard:
         if page_silent and not server_active_recently:
             self.disable("test_over_or_lost")
             return
-        if self.clock() - self.last_sweep >= SWEEP_INTERVAL_S:
+        if self.clock() - self.last_sweep >= self.sweep_interval:
             self.sweep()
         if not self.focus:
             return
@@ -411,11 +454,14 @@ class FocusGuard:
             self._paused = False
             self._recovered_at = self.clock()
             self.agent.event("focus_guard_resumed", {"flagged": False, "severity": "info"})
-        app = self.front()
+        app, copy_in_front = self._front_now()
+        if app != self._last_front:
+            self._last_front = app
+            self.hurry()
         if not app or app in GUARD_SYSTEM_APPS:
             return
         if app == self.browser:
-            other = self.copy and self.copy_in_front()
+            other = self.copy and copy_in_front()
             if not other or other["name"] != app or other["pid"] == self.copy["pid"]:
                 return  # the test browser, not another copy with the same name
         if app in RECOVERY_APPS and self.clock() - self._recovered_at < RECOVERY_GRACE_S:
@@ -426,10 +472,20 @@ class FocusGuard:
             self._last_event[app] = now
             self.agent.event("focus_guard_returned", {"app": app, "returns": self.returns, "flagged": True, "severity": "medium"})
 
+    def _front_now(self):
+        """-> (name of the app in front, () -> its {name, pid, path}). The real lookup is one call for both."""
+        if self.front is frontmost_app and self.copy_in_front is frontmost_copy:
+            info = front_info()
+            return (info["name"] if info else None), (lambda: _as_copy(info))
+        return self.front(), self.copy_in_front
+
     def run(self, stop: threading.Event):
         while not stop.is_set():
             try:
                 self.tick()
             except Exception:  # noqa: BLE001 - the guard must never crash the agent
                 log.exception("focus guard tick failed")
-            stop.wait(self.interval)
+            # Wait in slices (no process is started for one) so a pull or a new test speeds the next look up at once.
+            for _ in range(max(1, self.idle_slices)):
+                if stop.wait(self.interval) or self.fast():
+                    break

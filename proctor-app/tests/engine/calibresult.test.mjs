@@ -17,7 +17,7 @@ const HONEST = {
 test("an honest result passes, and is marked as partly client-measured", () => {
   const c = buildCalibration(HONEST, CLEAN_ENV, { now: 123 });
   assert.equal(c.passed, true);
-  assert.deepEqual(c.checks, { env: true, camera: true, face: true, gaze: true });
+  assert.deepEqual(c.checks, { env: true, camera: true, face: true, gaze: true, alone: true });
   assert.equal(c.at, 123);
   assert.deepEqual(c.client_measured, CLIENT_MEASURED);
   assert.deepEqual(c.extension_measured, EXTENSION_MEASURED);
@@ -30,7 +30,7 @@ test("passed:true from the page is ignored: recomputed from the measurements", (
   const forged = { ...HONEST, passed: true, camera: { label: "x" }, face: { faces: 2 } };
   const c = buildCalibration(forged, CLEAN_ENV);
   assert.equal(c.passed, false);
-  assert.deepEqual(c.checks, { env: true, camera: false, face: false, gaze: true });
+  assert.deepEqual(c.checks, { env: true, camera: false, face: false, gaze: true, alone: true });
   assert.equal(buildCalibration({ passed: true }, CLEAN_ENV).passed, false);
 });
 
@@ -99,4 +99,27 @@ test("strings, numbers and lists are bounded; junk fields are dropped", () => {
   assert.deepEqual(c.failures[0], { step: "gaze".repeat(5), reason: null, error_pct: null });
   assert.deepEqual(c.second_person, { episodes: 2, max_faces: null, total_ms: 10, first_at: 1, last_at: 2 });
   assert.equal("evil" in c, false);
+});
+
+test("zone mode without a measured error, or with an unusable one, does not pass the gaze check", () => {
+  const none = buildCalibration({ ...HONEST, gaze: { mode: "zones", error_pct: null } }, CLEAN_ENV);
+  assert.deepEqual([none.passed, none.checks.gaze], [false, false]);
+  const far = buildCalibration({ ...HONEST, gaze: { mode: "zones", error_pct: 55 } }, CLEAN_ENV);
+  assert.deepEqual([far.passed, far.checks.gaze], [false, false]);
+  const rough = buildCalibration({ ...HONEST, gaze: { mode: "zones", error_pct: 30, model: LINEAR } }, CLEAN_ENV);
+  assert.deepEqual([rough.passed, rough.checks.gaze], [true, true]);
+});
+
+test("a second person on camera for a second or more fails calibration; a flicker does not", () => {
+  const seen = buildCalibration({ ...HONEST, second_person: { episodes: 2, max_faces: 2, total_ms: 4200 } }, CLEAN_ENV);
+  assert.deepEqual([seen.passed, seen.checks.alone], [false, false]);
+  const flicker = buildCalibration({ ...HONEST, second_person: { episodes: 1, max_faces: 2, total_ms: 300 } }, CLEAN_ENV);
+  assert.deepEqual([flicker.passed, flicker.checks.alone], [true, true]);
+});
+
+test("continuing without eye tracking passes only after enough failed tries, and keeps no model", () => {
+  const skipped = buildCalibration({ ...HONEST, gaze: { mode: "unavailable", error_pct: null, attempts: 3, model: LINEAR } }, CLEAN_ENV);
+  assert.deepEqual([skipped.passed, skipped.checks.gaze, skipped.gaze.mode, skipped.gaze.model], [true, true, "unavailable", null]);
+  const tooSoon = buildCalibration({ ...HONEST, gaze: { mode: "unavailable", error_pct: null, attempts: 1 } }, CLEAN_ENV);
+  assert.deepEqual([tooSoon.passed, tooSoon.checks.gaze], [false, false]);
 });

@@ -8,7 +8,7 @@
 // - `passed` is recomputed from those measurements, never copied from the page.
 import "./build-config.js";
 import "./origins.js";
-import { evaluateEnvironment, MIC_MIN_LEVEL } from "./calibcheck.js";
+import { evaluateEnvironment, MIC_MIN_LEVEL, GAZE_SKIP_AFTER_RUNS } from "./calibcheck.js";
 import { sanitizeWarmup } from "./warmup.js";
 import { MODEL_KINDS, expandFeatures } from "../vendor/gaze/regression.js";
 import { ERROR_THRESHOLD_PCT, FAILED_ERROR_PCT } from "../vendor/gaze/calibration.js";
@@ -17,7 +17,10 @@ export const CLIENT_MEASURED = ["camera", "face", "gaze", "second_person", "typi
 export const EXTENSION_MEASURED = ["env", "display"];
 const MAX_FEATURES = 32;
 const MAX_ATTEMPTS = 10;
-const GAZE_MODES = ["point", "zones"];
+// "unavailable": the candidate could not calibrate and continued without eye tracking (only after enough tries).
+const GAZE_MODES = ["point", "zones", "unavailable"];
+// A second person on camera this long during calibration fails it (the in-test detector uses the same second).
+export const SECOND_PERSON_FAIL_MS = 1000;
 
 const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const num = (v, lo = -1e9, hi = 1e9) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : null);
@@ -76,7 +79,7 @@ export function sanitizeGaze(g) {
   const error_pct = num(g.error_pct, 0, 1000);
   let mode = GAZE_MODES.includes(g.mode) ? g.mode : null;
   if (mode === "point" && !(error_pct !== null && error_pct <= ERROR_THRESHOLD_PCT)) mode = "zones";
-  const usable = mode === "point" || (error_pct !== null && error_pct <= FAILED_ERROR_PCT);
+  const usable = mode === "point" || (mode === "zones" && error_pct !== null && error_pct <= FAILED_ERROR_PCT);
   const model = usable ? sanitizeGazeModel(g.model) : null;
   return {
     mode,
@@ -139,11 +142,16 @@ export function buildCalibration(result, envCheck, { now = Date.now() } = {}) {
   const camera = sanitizeCamera(r.camera);
   const face = sanitizeFace(r.face);
   const gaze = sanitizeGaze(r.gaze);
+  const secondPerson = sanitizeSecondPerson(r.second_person);
   const checks = {
     env: verdict.ok,
     camera: !!camera && (camera.width ?? 0) > 0 && camera.mic !== null && (camera.mic_peak ?? 0) >= MIC_MIN_LEVEL,
     face: face?.faces === 1,
-    gaze: GAZE_MODES.includes(gaze?.mode),
+    gaze:
+      gaze?.mode === "unavailable"
+        ? (gaze.attempts ?? 0) >= GAZE_SKIP_AFTER_RUNS
+        : GAZE_MODES.includes(gaze?.mode) && gaze.error_pct !== null && gaze.error_pct <= FAILED_ERROR_PCT,
+    alone: !((secondPerson?.total_ms ?? 0) >= SECOND_PERSON_FAIL_MS),
   };
   return {
     session_id: typeof r.session_id === "string" && globalThis.SBOrigins.isSessionId(r.session_id) ? r.session_id : "",
@@ -156,7 +164,7 @@ export function buildCalibration(result, envCheck, { now = Date.now() } = {}) {
     gaze,
     env,
     failures: sanitizeFailures(r.failures),
-    second_person: sanitizeSecondPerson(r.second_person),
+    second_person: secondPerson,
     typing_warmup: sanitizeWarmup(r.typing_warmup),
     // Which parts the extension measured itself and which only the calibration page could (self-reported).
     client_measured: CLIENT_MEASURED,

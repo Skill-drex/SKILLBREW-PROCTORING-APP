@@ -11,7 +11,7 @@ import {
   ERROR_THRESHOLD_PCT, FAILED_ERROR_PCT, MIN_SAMPLES_PER_POINT, TIPS,
 } from "./vendor/gaze/calibration.js";
 import { warmupProfile, warmupEnabled, WARMUP_MS, WARMUP_TEXT } from "./lib/warmup.js";
-import { createWithFallback, createSecondPersonTracker, evaluateEnvironment, evaluateMedia, evaluateFaceFrame, gazeOutcome, pickFallbackMic, usableDots, DEAD_MIC_MS } from "./lib/calibcheck.js";
+import { createWithFallback, createSecondPersonTracker, evaluateEnvironment, evaluateMedia, evaluateFaceFrame, gazeOutcome, pickFallbackMic, GAZE_SKIP_AFTER_RUNS, usableDots, DEAD_MIC_MS } from "./lib/calibcheck.js";
 
 const $ = (id) => document.getElementById(id);
 // Read from the address when needed (not once at load) so start() can be run again, e.g. by a test.
@@ -38,6 +38,8 @@ let audioCtx = null;
 let peakLevel = 0;
 const deadMics = new Set(); // microphones that only delivered silence; never picked again
 let micNote = "";
+let gazeRunsFailed = 0; // eye-calibration runs that failed, over every press of the button
+let mustRestart = false; // the app did not pass the saved run: the button starts calibration again
 
 // ---------- UI helpers ----------
 function show(step) {
@@ -300,7 +302,8 @@ async function runGaze() {
   let detail = null;
   const calibrator = new Calibrator();
   try {
-    while (!outcome?.passed) {
+    // Until it passes, or it failed every try (then the candidate starts it again with the button).
+    while (outcome === null || outcome.retry) {
       overlay(`Look at each red dot until it moves. Move your eyes, not your head.\nStarting in 3 s...\n\n${TIPS}`);
       await sleep(3000);
       overlay("");
@@ -366,13 +369,19 @@ async function runGaze() {
   }
   // Precise vs zone accuracy is for the reviewer (it is in the report), not something the candidate can act on.
   // Without a model the test logs no gaze points, so say so instead of "set up" and offer another try.
-  const hasModel = !!result.gaze?.model;
-  $("gaze-msg").textContent = hasModel
+  // Eye tracking that never calibrated cannot be skipped: without it the test cannot tell where the candidate looks.
+  const usable = !!outcome?.passed && !!result.gaze?.model;
+  if (!usable) gazeRunsFailed += attempts.length;
+  const canSkip = !usable && gazeRunsFailed >= GAZE_SKIP_AFTER_RUNS;
+  $("gaze-msg").textContent = usable
     ? "Eye tracking is set up. You can continue."
-    : "Eye tracking could not be calibrated. Sit 50-70 cm away, light your face from the front, keep your head still and try again. You can also continue without it.";
-  $("gaze-start").textContent = hasModel ? "Start eye calibration" : "Try again";
-  $("gaze-start").disabled = hasModel;
-  $("gaze-next").disabled = false;
+    : canSkip
+      ? "Eye tracking could not be calibrated. You can try again, or continue without it: the test still checks your face, camera and screen, and your recruiter will see that eye tracking was not available."
+      : "Eye tracking could not be calibrated. Sit 50-70 cm away, light your face from the front, keep your head still and try again.";
+  $("gaze-start").textContent = usable ? "Start eye calibration" : "Try again";
+  $("gaze-start").disabled = usable;
+  $("gaze-next").disabled = !usable;
+  $("gaze-skip").hidden = !canSkip;
 }
 
 // ---------- 5. typing warm-up (copy a short passage for 60 s) ----------
@@ -435,6 +444,19 @@ async function finish() {
   });
   // The worker answers {ok:false} when it refuses or fails to store the result: say so instead of going silent.
   if (reply?.ok === false) throw new Error(reply.error || "the app refused the result");
+  // The app recomputes pass / fail; a failed run is started again from the beginning.
+  if (reply?.passed === false) {
+    const why = [];
+    if (reply.checks?.alone === false) why.push("another person was on camera: make sure you are alone");
+    if (reply.checks?.gaze === false) why.push("eye tracking was not accurate enough");
+    if (reply.checks?.face === false) why.push("your face was not found clearly");
+    if (reply.checks?.camera === false) why.push("the camera or microphone did not work");
+    if (reply.checks?.env === false) why.push("the screen or browser check failed");
+    $("done-title").textContent = `Calibration not passed: ${why.join("; ") || "please try again"}.`;
+    $("finish").textContent = "Start calibration again";
+    $("finish").disabled = false;
+    mustRestart = true;
+  }
 }
 
 // ---------- wiring ----------
@@ -462,6 +484,12 @@ $("gaze-start").addEventListener("click", () => runGaze().catch((err) => {
   $("gaze-msg").textContent = `Eye calibration error: ${err.message}`;
   $("gaze-start").disabled = false;
 }));
+$("gaze-skip").addEventListener("click", () => {
+  result.gaze = { ...result.gaze, mode: "unavailable", model: null, model_kind: null, attempts: Math.min(gazeRunsFailed, 10) };
+  $("gaze-skip").hidden = true;
+  $("gaze-next").disabled = false;
+  $("gaze-next").click();
+});
 $("gaze-next").addEventListener("click", () => {
   markDone("gaze");
   if (warmupOn()) { show("warmup"); startWarmup(); return; }
@@ -478,14 +506,19 @@ $("warmup-skip").addEventListener("click", () => {
   showSummary();
   show("done");
 });
-$("finish").addEventListener("click", () => finish().catch((err) => {
-  $("done-title").textContent = `Could not save: ${err.message}`;
-  $("finish").disabled = false;
-}));
+$("finish").addEventListener("click", () => {
+  if (mustRestart) return location.reload();
+  return finish().catch((err) => {
+    $("done-title").textContent = `Could not save: ${err.message}`;
+    $("finish").disabled = false;
+  });
+});
 
 export function start() {
   if (new URLSearchParams(location.search).get("embed") === "1") {
     $("intro").textContent = "Finish every step once. Your assessment continues automatically when you are done.";
+    // Tells the test page this frame loaded and started; it opens the calibration again otherwise. Nothing else is sent.
+    if (globalThis.parent !== globalThis) globalThis.parent.postMessage({ source: "skillbrew-calibration", type: "ready" }, "*");
   }
   if (!sessionId()) {
     document.body.textContent = "Open calibration from your assessment page.";
