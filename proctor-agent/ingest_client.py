@@ -13,6 +13,7 @@ import ipaddress
 import json
 import os
 import logging
+import ssl
 import threading
 import time
 import urllib.error
@@ -45,7 +46,18 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-urllib.request.install_opener(urllib.request.build_opener(_NoRedirect))  # used by every urlopen() of the agent
+def _tls_context():
+    """Certificate roots for https. A packaged Python has no usable system store on macOS (every request failed with
+    CERTIFICATE_VERIFY_FAILED), so the bundled certifi list is used when present; the default context otherwise."""
+    try:
+        import certifi
+    except ImportError:
+        return ssl.create_default_context()
+    return ssl.create_default_context(cafile=certifi.where())
+
+
+# used by every urlopen() of the agent
+urllib.request.install_opener(urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=_tls_context())))
 
 
 def check_ingest_url(url: str) -> str | None:

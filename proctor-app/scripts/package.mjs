@@ -30,7 +30,7 @@ try {
   for (const p of ["package.json", "electron-builder.config.cjs", "src", "dist", "build"]) cpSync(path.join(root, p), path.join(stage, p), { recursive: true });
   if (ownConfig) writeFileSync(path.join(stage, "src/main/config.json"), JSON.stringify(config, null, 2));
 
-  run("uv", ["run", "--no-project", "--with", "pyinstaller", "python", "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN",
+  run("uv", ["run", "--no-project", "--with", "pyinstaller", "--with", "certifi", "python", "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN",
     "--workpath", path.join(tmp, "work"), "--distpath", path.join(tmp, "agent"), path.join(agentDir, "packaging/SkillBrewProctorAgent.spec")], {
     cwd: agentDir,
     env: { ...process.env, SB_AGENT_DIR: agentDir, SB_TARGET_ARCH: process.platform === "darwin" ? (process.arch === "arm64" ? "arm64" : "x86_64") : "" },

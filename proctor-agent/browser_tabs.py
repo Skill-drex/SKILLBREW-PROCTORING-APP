@@ -35,7 +35,15 @@ on run argv
       set n to count of tabIds
       if (count of tabUrls) is not n or (count of tabTitles) is not n then return "changed"
       if (id of every tab of window id wid) is not tabIds then return "changed"
-      set out to out & "W" & sep & wid & sep & (mode of window id wid) & sep & (id of active tab of window id wid) & linefeed
+      -- Chrome's own small windows (the "is sharing your screen" bar) have no tabs and no mode: skipped, or the
+      -- whole list failed while the candidate shared their screen.
+      if n > 0 then
+        set winMode to "unknown"
+        try
+          set winMode to (mode of window id wid) as text
+        end try
+        set out to out & "W" & sep & wid & sep & winMode & sep & (id of active tab of window id wid) & linefeed
+      end if
       repeat with i from 1 to n
         set isTest to "0"
         if item i of tabTitles contains marker then set isTest to "1"
